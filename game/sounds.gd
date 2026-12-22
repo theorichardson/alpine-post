@@ -163,14 +163,19 @@ func update(dt: float, active: bool, drive):
 	surface.volume_linear = mix_gain*road_gain
 
 func _motor(dt: float, drive):
-	var speed := 0.0 if drive.tumble else absf(drive.speed)
-	var geared := minf(speed/9.3,1.0)
+	var unloaded: bool = drive.wheels_unloaded()
+	var speed := absf(drive.wheel_speed if unloaded else drive.speed)
+	var geared := minf(speed/drive.stats.top_speed,1.0)
 	if drive.speed<0:
 		geared = minf(speed/4.6,1.0)*.62
 	elif drive.crawling:
 		geared = minf(speed/3.05,1.0)*.70
 	var demand := 0.0
-	if drive.powered:
+	if unloaded:
+		# A tap blips the intake. Sustained throttle winds the engine up,
+		# while the tires can keep coasting after the driver lifts.
+		demand = .34+.66*wind_up if drive.powered else 0.0
+	elif drive.powered:
 		var grade := maxf(0,-drive.suspension.pitch if drive.speed<0 else drive.suspension.pitch)
 		var resistance: float = grade*1.5 + drive.fresh_snow*.65 + (.22 if drive.powder else 0.0)
 		var stalled := (1.0-smoothstep(.1,1.6,speed))*(1.0-smoothstep(.3,2,absf(drive.acceleration)))
@@ -179,9 +184,13 @@ func _motor(dt: float, drive):
 	load_amount = lerpf(load_amount,demand,1-exp(-dt*7))
 	# Keep building revs after road speed levels off; let the engine unwind on lift.
 	var target := .55+.45*geared if drive.powered else 0.0
-	wind_up = lerpf(wind_up,target,1-exp(-dt*(.62 if drive.powered else 2.8)))
+	var response := .62 if drive.powered else 2.8
+	if unloaded:
+		response = 1.9 if drive.powered else 5.0
+		geared *= .25+.75*wind_up
+	wind_up = lerpf(wind_up,target,1-exp(-dt*response))
 	var pitch := .86+1.22*geared+.86*wind_up+load_amount
-	revs = lerpf(revs,pitch,1-exp(-dt*4))
+	revs = lerpf(revs,pitch,1-exp(-dt*(8 if unloaded else 4)))
 
 func _tires(dt: float, drive):
 	var speed := clampf(absf(drive.speed)/9.3,0,1)

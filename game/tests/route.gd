@@ -22,9 +22,9 @@ func simulate_fall():
 	var initial := game.tumble.chassis.position
 	var splashes := 0
 	var hits := 0
-	var heard_cargo := false
+	var scraped := false
 	game.audio.muted = false
-	for frame in 360:
+	for frame in 720:
 		await physics_frame
 		var voice := game.audio.voice
 		var dry := not game.tumble.submerged
@@ -33,9 +33,12 @@ func simulate_fall():
 			break
 		if voice!=game.audio.voice:
 			hits += 1
+			check(game.tumble.panel_contact,"tumble impacts require actual panel contact")
+		scraped = scraped or game.audio.scrape.volume_linear>.001
 		if dry and game.tumble.submerged and game.audio.water.playing:
 			splashes += 1
-		heard_cargo = heard_cargo or (not game.drops.is_empty() and game.audio.cargo.playing)
+		if game.tumble.settled<=Game.Tumble.SETTLE_TIME:
+			check(not game.tumble.overturned and game.drops.is_empty(),"tumbling truck keeps its cargo")
 		var body := game.tumble.chassis
 		lowest_up = minf(lowest_up,body.basis.y.y)
 		peak_spin = maxf(peak_spin,body.angular_velocity.length())
@@ -45,13 +48,78 @@ func simulate_fall():
 			break
 	print("Minimum up ",lowest_up," peak angular speed ",peak_spin," displacement ",initial.distance_to(game.body.global_position))
 	check(peak_spin>.5 and lowest_up<-.8,"truck rotates past the side and onto its roof")
-	check(game.tumble!=null and game.tumble.overturned,"overturned truck remains visible for manual recovery")
-	check(heard_cargo,"spilled parcels slide across the bed")
+	if game.tumble:
+		check(game.tumble.overturned and game.tumble.landed_inverted(),"only resting inverted needs recovery")
+	else:
+		check(game.rolls==0 and game.drops.is_empty(),"rolling back upright keeps cargo")
 	if initial.y>10:
-		check(hits>=1 and hits<8 and splashes==0,"only distinct chassis strikes sound during a ridge tumble")
+		check((hits>0 or scraped) and splashes==0,"ridge contacts produce strikes or glancing scrapes")
 	else:
 		check(splashes==1,"single splash on water entry even after inversion")
 	game.audio.muted = true
+
+func roof_landing():
+	game.audio.muted = false
+	# Use the flat bridge deck, away from the sloping ridge checkpoint.
+	game.point = Vector2(3,-36)
+	game._position_truck(DT,true)
+	var pose := game.body.global_transform.translated_local(Game.Tumble.CENTER)
+	game._release_chassis(pose,DT)
+	game.tumble.chassis.transform = Transform3D(Basis(Vector3.BACK,PI),game.world.at(game.point,2))
+	var hit := false
+	for frame in 180:
+		await physics_frame
+		game.drive(DT,false,false,0)
+		if not game.tumble or game.tumble.overturned:
+			break
+		hit = hit or (game.tumble.panel_contact and game.audio.hit_delay>0)
+		check(game.drops.is_empty() and game.rolls==0,"a roof strike alone doesn't spill parcels")
+	check(hit,"roof impact sounds before the truck settles")
+	check(game.tumble!=null and game.tumble.overturned,"resting on the roof requires recovery")
+	check(game.audio.cargo.playing,"spilled parcels slide across the bed")
+	for frame in 10:
+		await physics_frame
+		game.drive(DT,false,false,0)
+	check(game.rolls==1 and not game.clean,"a resting truck only spills once")
+	game.audio.muted = true
+
+func press_recover():
+	var recover_key := InputEventKey.new()
+	recover_key.keycode = KEY_R
+	recover_key.pressed = true
+	game._unhandled_key_input(recover_key)
+
+func full_flip():
+	game.start()
+	game.speed = 4
+	game.truck.position.y += 5
+	var pose := game.body.global_transform.translated_local(Game.Tumble.CENTER)
+	var previous := Transform3D(Basis(Vector3.BACK,-7*DT)*pose.basis,pose.origin+Vector3.BACK*4*DT)
+	game._release_chassis(previous,DT)
+	var inverted := false
+	var spinning := true
+	for frame in 180:
+		await physics_frame
+		var before := game.wheels.map(func(wheel): return wheel.basis)
+		game.drive(DT,true,false,0)
+		if not game.tumble:
+			break
+		for i in 4:
+			spinning = spinning and not game.wheels[i].basis.is_equal_approx(before[i])
+		if game.tumble.chassis.basis.y.y<-.95 and not inverted:
+			inverted = true
+			check(game.powered and game.audio.engine.pitch_scale>1.5,"throttle keeps the engine revving through inversion")
+			press_recover()
+			check(game.tumble!=null and game.drops.is_empty(),"R cannot interrupt an airborne flip")
+			if not game.tumble:
+				break
+	check(inverted and spinning,"all four wheels spin through a full flip")
+	check(not game.tumble and game.speed>3,"wheels-first flip carries forward speed through staggered contact")
+	check(game.rolls==0 and game.clean and game.drops.is_empty(),"full flip keeps both deliveries and clean point")
+	var before := game.speed
+	game.drive(DT,true,false,0)
+	check(game.speed>before,"throttle works immediately after a full rotation")
+	game.start()
 
 func snow_and_winch():
 	var snow := game.world.terrain
@@ -72,7 +140,7 @@ func snow_and_winch():
 	game.start()
 	check(is_equal_approx(snow.sample(seam),original),"new run clears tracks")
 	game.stage = 1
-	game.checkpoint = game.world.gate_indices[4]
+	game.checkpoint = game.world.course.gate_indices[4]
 	game.gate = 5
 	game.point = Vector2(69,-121)
 	game.heading = 1.38
@@ -81,7 +149,10 @@ func snow_and_winch():
 	for frame in 45:
 		game.drive(DT,true,false,0)
 	print("Steep start: slope=",game.suspension.pitch," unassisted speed=",game.speed)
-	check(game.speed<.8,"normal gear stalls on the chute")
+	if game.vehicle=="Pickup":
+		check(game.speed>.3,"pickup pulls away on the chute in normal gear")
+	else:
+		check(game.speed<.8,"normal gear stalls on the chute")
 	for frame in 110:
 		game.drive(DT,false,false,0,false,true)
 	check(game.winch.pulling and game.winch.visible,"uphill snow anchor attached")
@@ -92,7 +163,7 @@ func snow_and_winch():
 	game.drive(DT,false,false,0)
 	check(not game.winch.latched and not game.winch.visible,"release clears line")
 	game.start()
-	check(game.guide==game.world.GATES[0],"compass targets gate, not a trail sample")
+	check(game.guide==game.world.course.gates[0],"compass targets gate, not a trail sample")
 
 func camera_framing():
 	var initial := game.camera.transform
@@ -131,13 +202,37 @@ func drive_sound():
 		audio.update(DT,true,game)
 	check(audio.surface.volume_linear<.001,"tire noise fades to silence at rest")
 	game.powered = true
-	game.speed = 9.3
+	game.speed = game.stats.top_speed
 	for i in 90:
 		audio.update(DT,true,game)
 	var initial := audio.engine.pitch_scale
 	for i in 180:
 		audio.update(DT,true,game)
 	check(audio.engine.pitch_scale>initial+.2,"engine keeps winding up at sustained speed")
+	# Hold the chassis aloft while sampling keyboard taps, sustained gas and lift.
+	game.recover()
+	game.truck.position.y += 5
+	var pose := game.body.global_transform.translated_local(Game.Tumble.CENTER)
+	game._release_chassis(pose.translated(Vector3.UP*DT),DT)
+	for i in 90:
+		game.drive(DT,false,false,0)
+		audio.update(DT,true,game)
+	var idle := audio.engine.pitch_scale
+	check(not game.powered and idle<1.0,"a tumble alone doesn't open the throttle")
+	for i in 12:
+		game.drive(DT,true,false,0)
+		audio.update(DT,true,game)
+	var tap := audio.engine.pitch_scale
+	var tap_gain := audio.intake.volume_linear
+	for i in 60:
+		game.drive(DT,true,false,0)
+		audio.update(DT,true,game)
+	var held := audio.engine.pitch_scale
+	check(tap>idle+.2 and held>tap+1 and audio.intake.volume_linear>tap_gain,"a tap revs less than sustained throttle in midair")
+	for i in 24:
+		game.drive(DT,false,false,0)
+		audio.update(DT,true,game)
+	check(game.tumble!=null and game.wheel_speed>0 and audio.engine.pitch_scale<held-1 and audio.intake.volume_linear<tap_gain,"lifting quiets the engine while the wheels coast")
 	audio.muted = true
 	for i in 10:
 		audio.update(DT,true,game)
@@ -284,8 +379,11 @@ func suspension_response():
 	check(game.shocks[1].spring.scale.y>game.shocks[0].spring.scale.y+.09,"visible coil travel follows the load")
 	check(absf(game.wheels[1].global_position.y-game.wheels[0].global_position.y)<.01,"tires stay level under body roll")
 	game._position_truck(DT,true)
-	for i in 31:
+	# Release the steering at the same amount of wheel lift on each chassis.
+	for i in 45:
 		game._position_truck(DT,false,11)
+		if s.contacts==2 and game.wheels[1].global_position.y>game.wheels[0].global_position.y+.02:
+			break
 	check(s.contacts==2 and game.wheels[1].global_position.y>game.wheels[0].global_position.y+.02,"inside tires lift after droop runs out")
 	var peak := game.lift_angle
 	for i in 90:
@@ -299,6 +397,10 @@ func run():
 	root.add_child(game)
 	game.set_physics_process(false)
 	game.audio.muted = true
+	for key in OS.get_cmdline_user_args():
+		if key in Game.Fleet.MODELS:
+			game.select_vehicle(key)
+			check(game.vehicle==key,"vehicle selected")
 	game.action()
 	check(game.mode==Game.Mode.DRIVING,"start")
 	snow_and_winch()
@@ -306,20 +408,21 @@ func run():
 	drive_sound()
 	await damage_sound()
 	await landings()
+	await full_flip()
 	suspension_response()
 	for frame in 90:
 		game.drive(DT,false,true,0)
 	check(game.speed < -3,"reverse")
-	game.point = game.world.STOPS[1]
+	game.point = game.world.course.stops[1]
 	game.speed = 0
 	game._check_stop(1)
 	check(game.stage==0,"lookout cannot be first")
 	game.recover()
 	check(game.point==Vector2.ZERO and game.speed==0,"initial recovery")
-	game.point = game.world.STOPS[0]
+	game.point = game.world.course.stops[0]
 	game._check_stop(1)
 	check(game.stage==0,"must clear gates before delivery")
-	game.gate = game.world.ENDS[0]
+	game.gate = game.world.course.ends[0]
 	game._position_truck(DT,true)
 	game.speed = 3
 	for frame in 75:
@@ -338,7 +441,7 @@ func run():
 	game.stage = 1
 	game.parcels[0].visible = false
 	game.gate = 6
-	game.checkpoint = game.world.gate_indices[5]
+	game.checkpoint = game.world.course.gate_indices[5]
 	game.recover()
 	# Approach the eastern edge at a shallow angle with the left tires downhill.
 	game.point = Vector2(148,-127)
@@ -352,14 +455,18 @@ func run():
 			break
 	print("Ridge edge: peak risk ",peak_risk)
 	check(game.tumble!=null and game.drops.is_empty(),"handoff preserves cargo until the truck actually rolls")
+	check(game.tumble.chassis.angular_velocity.length()>.2,"slow tip keeps its angular momentum at release")
 	await simulate_fall()
-	check(game.rolls==1 and game.drops.size()==1 and game.drops[0].id==1,"ridge rollover only spills the remaining parcel")
+	if not game.tumble:
+		game.recover()
+		await roof_landing()
+	check(game.rolls==1 and game.drops.size()==1 and game.drops[0].id==1,"roof landing only spills the remaining parcel")
 	game.start()
 	check(game.drops.is_empty() and game.rolls==0,"restarting clears spilled parcels")
-	game.point = game.world.GATES[0]
+	game.point = game.world.course.gates[0]
 	game._check_gate()
 	game.recover()
-	check(game.gate==1 and game.point==game.world.GATES[0],"gate checkpoint")
+	check(game.gate==1 and game.point==game.world.course.gates[0],"gate checkpoint")
 	game._check_gate()
 	check(game.gate==1,"same gate cannot count twice")
 	game.suspension.heave += .6
@@ -376,14 +483,19 @@ func run():
 		if game.tumble:
 			break
 	await simulate_fall()
-	check(game.rolls==1 and game.drops.size()==2,"missed bridge spills both parcels")
+	if game.tumble:
+		check(game.tumble.overturned and game.tumble.submerged,"inverted gorge landing needs recovery")
+	else:
+		check(game.point==game.world.course.gates[0] and game.drops.is_empty(),"upright gorge landing tows back with cargo")
+		await roof_landing()
+	check(game.rolls==1 and game.drops.size()==2,"roof landing spills both parcels")
 	check(game.parcels[0].mesh!=game.parcels[1].mesh,"deliveries have distinct cargo models")
 	for drop in game.drops:
 		check(drop.mesh.mesh==game.parcels[drop.id].mesh,"spilled cargo keeps its delivery model")
-	game.recover()
-	check(game.point==game.world.GATES[0] and not game.tumble,"overturn recovery")
+	press_recover()
+	check(game.point==game.world.course.gates[0] and not game.tumble,"overturn recovery")
 	check(game.drops.size()==2 and not game.parcels[0].visible,"reset cannot restore cargo")
-	game.point = game.world.GATES[1]
+	game.point = game.world.course.gates[1]
 	game._check_gate()
 	check(game.gate==1,"cannot progress with lost cargo")
 	game.recover()
@@ -391,14 +503,14 @@ func run():
 	for frame in 1200:
 		if game.drops.is_empty():
 			break
-		var path := game.world.road
-		while index<game.world.gate_indices[1] and game.point.distance_squared_to(path[index+1])<game.point.distance_squared_to(path[index]):
+		var path := game.world.course.road
+		while index<game.world.course.gate_indices[1] and game.point.distance_squared_to(path[index+1])<game.point.distance_squared_to(path[index]):
 			index += 1
 		var error := game.forward(game.heading).angle_to(path[index+2]-game.point)
 		var brake := game.point.distance_to(game.target_point())<1.5
 		game.drive(DT,not brake,brake,clampf(error*2.1,-1,1),true)
 	check(game.drops.is_empty() and game.parcels[0].visible and game.parcels[1].visible,"cargo recovered")
-	game.point = game.world.GATES[1]
+	game.point = game.world.course.gates[1]
 	game._check_gate()
 	check(game.clean_gates==1 and game.gate==2,"dirty gate keeps progress without a clean point")
 	for short in [false,true]:
@@ -410,29 +522,30 @@ func run():
 		check(game.stage==0 and game.gate==0 and game.clean_gates==0 and game.parcels[0].visible and game.parcels[1].visible,"replay")
 	game.stage = 1
 	game.gate = 4
-	game.checkpoint = game.world.stations[0]
+	game.checkpoint = game.world.course.stations[0]
 	game.parcels[0].visible = false
-	for i in [game.world.fork_index+12,game.world.join_index-1]:
-		game.point = game.world.road[i]
+	for i in [game.world.course.fork_index+12,game.world.course.join_index-1]:
+		game.point = game.world.course.road[i]
 		game.speed = 7
 		game.recover()
-		check(game.point==game.world.STOPS[0] and game.stage==1 and game.speed==0 and not game.parcels[0].visible,"delivery checkpoint")
-	game.point = game.world.shortcut[32]
+		check(game.point==game.world.course.stops[0] and game.stage==1 and game.speed==0 and not game.parcels[0].visible,"delivery checkpoint")
+	game.point = game.world.course.shortcut[32]
 	game.recover()
-	check(game.point==game.world.STOPS[0],"shortcut recovery")
+	check(game.point==game.world.course.stops[0],"shortcut recovery")
 	game.audio.stop_loops()
 	await create_timer(.16).timeout
 	print("Failures: ",failures)
 	quit(1 if failures else 0)
 
 func follow_route(short: bool):
-	var w := game.world
+	var w := game.world.course
 	var path := w.road
 	if short:
 		path = path.slice(0,w.fork_index)+w.shortcut+path.slice(w.join_index+1)
 	var i := 0
 	var ice_seen := false
 	var bridge_seen := false
+	var powder_seen := false
 	var fork_seen := false
 	var last_stage := 0
 	var worst := 0.0
@@ -448,7 +561,7 @@ func follow_route(short: bool):
 		if idle>300:
 			print("Stopped at path index ",i," gate ",game.gate," pos ",game.point," target ",game.target_point()," speed ",game.speed)
 			break
-		var dist := game.point.distance_to(w.STOPS[game.stage])
+		var dist := game.point.distance_to(w.stops[game.stage])
 		var target := path[mini(i+2,path.size()-1)]
 		var error := game.forward(game.heading).angle_to(target-game.point)
 		var desired := minf(3.1,sqrt(maxf(0,dist-1.6)*9))
@@ -459,7 +572,8 @@ func follow_route(short: bool):
 			break
 		travel = maxf(travel,game.suspension.travel[0]-game.suspension.travel[1])
 		ice_seen = ice_seen or game.icy
-		bridge_seen = bridge_seen or w.terrain.bridge(game.point)
+		bridge_seen = bridge_seen or game.world.terrain.bridge(game.point)
+		powder_seen = powder_seen or game.powder
 		fork_seen = fork_seen or game.on_shortcut
 		worst = maxf(worst,game.point.distance_to(path[i]))
 		if game.stage!=last_stage:
@@ -467,10 +581,12 @@ func follow_route(short: bool):
 			last_stage = game.stage
 		if game.mode==Game.Mode.FINISHED:
 			break
-	check(ice_seen and bridge_seen,"crossed bridge and lake")
+	check(ice_seen==w.has_lake and bridge_seen==w.has_bridge,"only the surveyed crossings are present")
+	if not short:
+		check(powder_seen,"crossed the powder fields")
 	check(game.rolls==0,"stable crawl")
 	check(fork_seen==short,"correct fork chosen")
-	check(game.gate==13,"all trail gates")
+	check(game.gate==w.gates.size() and game.clean_gates==game.gate,"all trail gates clean")
 	check(travel>.14,"independent front suspension articulation")
 	check(worst<4.5,"stayed on road")
 	print("Short route: ",short," drive seconds: ",snappedf(game.time_driving,.1)," max deviation: ",snappedf(worst,.01)," travel difference: ",travel," clean gates: ",game.clean_gates)

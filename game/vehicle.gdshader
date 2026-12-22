@@ -13,14 +13,16 @@ varying float axle_height;
 
 void vertex() {
 	local_pos = VERTEX;
-	// Truck.glb and Wheel.glb use flat swatches from art/make_models.py.
+	// Vehicle bodies and wheels use flat swatches from art/make_models.py.
 	// Decode the linear vertex color once, before lighting the display palette.
 	pigment = 1.055*pow(max(COLOR.rgb,vec3(.0032)),vec3(1.0/2.4))-.055;
 	float enamel = float((pigment.r>.7 && pigment.g<.56) || distance(pigment,vec3(1,.94,.79))<.04);
 	float glass = float(!wheel && distance(pigment,vec3(.196,.31,.385))<.045);
 	float rubber = float(wheel && length(VERTEX.yz)>.26);
 	float steel = float(distance(pigment,vec3(.27,.33,.40))<.04);
-	finish = vec4(enamel,glass,rubber,steel);
+	float gold = float(distance(pigment,vec3(.961,.678,.212))<.035);
+	float teal = float(distance(pigment,vec3(.149,.706,.686))<.035);
+	finish = vec4(max(enamel,max(gold,teal)),glass,rubber,steel);
 	// Keep the postal vermilion and cream distinct from the warm sun and snow.
 	if (enamel>.5) {
 		pigment *= pigment.g<.56 ? vec3(1.05,.61,.49) : vec3(.96,.90,.79);

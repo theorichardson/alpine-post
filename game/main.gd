@@ -1,16 +1,24 @@
 extends Node3D
 
+const Fleet = preload("res://fleet.gd")
 const Valley = preload("res://valley.gd")
+const Routes = preload("res://routes.gd")
+const Course = preload("res://course.gd")
 const Hud = preload("res://hud.gd")
 const Sounds = preload("res://sounds.gd")
 const Tumble = preload("res://tumble.gd")
 const Coilover = preload("res://coilover.gd")
 const RELEASE_ANGLE := .29
-enum Mode { TITLE, DRIVING, PAUSED, FINISHED }
+enum Mode { TITLE, DRIVING, PAUSED, FINISHED, LOADING }
 const NAMES = ["Creek Cabin", "Ridge Lookout", "Alpine Post Depot"]
 const DELIVERY_TIME = .55
 var mode := Mode.TITLE
 var world := Valley.new()
+var classic := Valley.frostline()
+var generated: Course
+var selected := classic
+var vehicle := "Truck"
+var stats: Dictionary = Fleet.MODELS[vehicle]
 var truck := Node3D.new()
 var body: MeshInstance3D
 var wheels: Array[MeshInstance3D] = []
@@ -25,6 +33,7 @@ var powered := false
 var steering := 0.0
 var slip := 0.0
 var wheel_spin := 0.0
+var wheel_speed := 0.0
 var stage := 0
 var hold := 0.0
 var reverse_delay := 0.0
@@ -71,12 +80,12 @@ var spray: Array[CPUParticles3D] = []
 
 func _ready():
 	add_child(world)
-	world.build()
+	world.build(classic)
 	add_child(audio)
 	add_child(truck)
 	add_child(winch)
 	winch.build(world)
-	body = world.model_instance("Truck",truck)
+	body = world.model_instance(vehicle,truck)
 	for corner in suspension.CORNERS:
 		wheels.append(world.model_instance("Wheel",truck))
 		var shock := Coilover.new()
@@ -84,9 +93,7 @@ func _ready():
 		shock.build(world,corner)
 		shocks.append(shock)
 	for i in world.CARGO.size():
-		var parcel := world.model_instance(world.CARGO[i],body)
-		parcel.position = Vector3((i-.5)*.72,1.175,1.0)
-		parcels.append(parcel)
+		parcels.append(world.model_instance(world.CARGO[i],body))
 	_make_spray()
 	_make_snow()
 	add_child(camera)
@@ -149,14 +156,46 @@ func _make_snow():
 	add_child(snow)
 
 func _title_camera():
-	camera.fov = 42
-	camera.position = truck.position+Vector3(3.95,2.66,-4.59)
-	camera.look_at(truck.position+Vector3(.93,1.18,.92),Vector3.UP)
+	# Leave room on the right for the random route preview.
+	var preview := selected!=classic
+	camera.fov = 49 if preview else 44
+	var yaw := -heading if world.course.map_seed else 0.0
+	var focus := Vector3(.37,1.24,.37) if preview else Vector3(.93,1.24,.92)
+	if vehicle=="Van":
+		focus.y += .24
+	camera.position = truck.position+Vector3(3.95,2.66,-4.59).rotated(Vector3.UP,yaw)
+	camera.look_at(truck.position+focus.rotated(Vector3.UP,yaw),Vector3.UP)
+
+func select_vehicle(key: String):
+	if mode!=Mode.TITLE or key not in Fleet.MODELS:
+		return
+	vehicle = key
+	stats = Fleet.MODELS[key]
+	body.mesh = world.models[key]
+	_position_cargo()
+	_title_camera()
+
+func _position_cargo():
+	# Bottom pivots rest on the bed or on the van's wooden roof slats.
+	var mount: Vector3 = stats.cargo
+	for i in parcels.size():
+		parcels[i].position = mount+Vector3((i-.5)*.72,cargo_bounce,0)
 
 func _unhandled_key_input(event: InputEvent):
 	if not event.is_pressed() or event.is_echo():
 		return
 	match event.keycode:
+		KEY_1,KEY_2,KEY_3:
+			select_vehicle(Fleet.MODELS.keys()[event.keycode-KEY_1])
+		KEY_LEFT,KEY_RIGHT:
+			if mode==Mode.TITLE:
+				select_map(selected==classic)
+		KEY_N:
+			if mode==Mode.TITLE:
+				shuffle_map()
+		KEY_C:
+			if mode in [Mode.PAUSED,Mode.FINISHED]:
+				change_route()
 		KEY_ENTER,KEY_KP_ENTER,KEY_SPACE:
 			if mode!=Mode.DRIVING:
 				action()
@@ -176,12 +215,48 @@ func _unhandled_key_input(event: InputEvent):
 			audio.muted = not audio.muted
 			notify("Sound off" if audio.muted else "Sound on")
 
+func select_map(random_map: bool):
+	if random_map and not generated:
+		shuffle_map()
+	else:
+		selected = generated if random_map else classic
+		_title_camera()
+
+func shuffle_map():
+	var routes := Routes.new()
+	for attempt in 12:
+		var next := routes.generate(randi_range(100000,999999))
+		if generated and attempt<11:
+			if next.region==generated.region or (next.start_site==generated.start_site and next.backwards==generated.backwards):
+				continue
+		generated = next
+		break
+	selected = generated
+	_title_camera()
+
+func change_route():
+	start()
+	mode = Mode.TITLE
+	_title_camera()
+
 func action():
 	if mode==Mode.PAUSED:
 		mode = Mode.DRIVING
 		if tumble:
 			tumble.pause_motion(false)
 	elif mode==Mode.TITLE or mode==Mode.FINISHED:
+		if selected!=world.course:
+			mode = Mode.LOADING
+			# Present the loading state before the terrain bake blocks the main thread.
+			await get_tree().process_frame
+			await get_tree().process_frame
+			world.free()
+			world = Valley.new()
+			add_child(world)
+			world.build(selected)
+			snow.amount = selected.snowfall
+			snow.position = world.at(selected.road[0],7)
+			snow.restart()
 		start()
 
 func start():
@@ -228,10 +303,11 @@ func recover():
 		drop.mesh.rotation = Vector3.ZERO
 		drop.flying = false
 	var index := checkpoint
-	point = world.road[index]
-	var d := world.road[index+2]-point
+	point = world.course.road[index]
+	var d := world.course.road[index+2]-point
 	heading = atan2(d.x,-d.y)
 	speed = 0
+	wheel_speed = 0
 	powered = false
 	slip = 0
 	steering = 0
@@ -268,18 +344,18 @@ func _physics_process(dt: float):
 func drive(dt: float, throttle: bool, brake: bool, turn: float, low := false, reel := false):
 	time_driving += dt
 	if tumble:
-		_step_tumble(dt)
+		_step_tumble(dt,throttle,brake)
 		return
 	_advance_drops(dt)
 	var last_pose := body.global_transform.translated_local(Tumble.CENTER)
 	winch.engage(world,point,forward(heading),reel and not brake)
 	crawling = low or winch.pulling
-	on_shortcut = stage==1 and world.terrain.steep(point)
+	on_shortcut = gate==world.course.fork_gate and world.terrain.steep(point)
 	icy = world.terrain.ice(point)
 	powder = world.terrain.powder(point)
-	var limit := 3.05 if crawling else (6.5 if powder else 9.3)
+	var limit: float = 3.05 if crawling else (stats.powder_speed if powder else stats.top_speed)
 	if not crawling and not icy:
-		limit -= fresh_snow*(6.0 if powder else 3.0)
+		limit -= fresh_snow*(6.0 if powder else 3.0)*stats.snow_drag
 	var slope := suspension.pitch
 	var grip := float(suspension.contacts)*.25
 	var before := speed
@@ -291,12 +367,12 @@ func drive(dt: float, throttle: bool, brake: bool, turn: float, low := false, re
 	elif winch.pulling:
 		speed = move_toward(speed,1.85,dt*10.0)
 	elif brake:
-		if delivery_brake or (drops.is_empty() and not needs_gate() and absf(speed)<.42 and point.distance_to(world.STOPS[stage])<=4):
+		if delivery_brake or (drops.is_empty() and not needs_gate() and absf(speed)<.42 and point.distance_to(world.course.stops[stage])<=4):
 			# Keep the truck stationary through the chime. Release S before reversing.
 			delivery_brake = true
 			speed = 0
 		elif speed>.05:
-			speed = move_toward(speed,0,(4.8 if icy else 14.0)*dt)
+			speed = move_toward(speed,0,(4.8 if icy else stats.brake)*dt)
 			reverse_delay = .22
 		elif reverse_delay <= 0:
 			speed = move_toward(speed,-4.6,6*dt)
@@ -305,7 +381,7 @@ func drive(dt: float, throttle: bool, brake: bool, turn: float, low := false, re
 	elif throttle:
 		reverse_delay = 0
 		var uphill := maxf(0,slope)
-		var torque := (8.8 if low else 5.6)*grip*(.59 if icy else 1.0)
+		var torque: float = (stats.low_drive if low else stats.drive)*grip*(.59 if icy else 1.0)
 		var drag := uphill*(5.4 if low else 9.6)
 		if drag>torque and speed>0:
 			speed = maxf(0,speed-(drag-torque)*dt)
@@ -319,7 +395,7 @@ func drive(dt: float, throttle: bool, brake: bool, turn: float, low := false, re
 	powered = winch.pulling or (throttle and not brake) or (brake and speed<0)
 	steering = move_toward(steering,turn,dt*(4.2 if turn else 6.1))
 	var rate := lerpf(1.74,1.26,clampf(absf(speed)/9,0,1))
-	var yaw_rate := steering*rate*clampf(speed/3.6,-1,1)*grip
+	var yaw_rate: float = steering*stats.turn*rate*clampf(speed/3.6,-1,1)*grip
 	heading += yaw_rate*dt
 	var drift := -steering*(.76 if icy else (.35 if powder else .087))*speed/8
 	drift -= suspension.roll*(.10 if low else .34)*signf(speed)
@@ -357,7 +433,7 @@ func drive(dt: float, throttle: bool, brake: bool, turn: float, low := false, re
 		notify("Back on the trail")
 		return
 	acceleration = clampf((speed-before)/dt,-13,8)
-	wheel_spin -= speed*dt/.435
+	_spin_wheels(dt,brake)
 	if grip>0:
 		_cut_snow()
 	var lateral := yaw_rate*speed*(.48 if icy else 1.0)
@@ -385,6 +461,25 @@ func drive(dt: float, throttle: bool, brake: bool, turn: float, low := false, re
 	_update_guide()
 	_check_stop(dt)
 
+func wheels_unloaded() -> bool:
+	return tumble!=null or suspension.contacts==0 or lift_angle!=0
+
+func _spin_wheels(dt: float, brake: bool):
+	# Unloaded tires can run up to the limiter without accelerating the truck.
+	if powered and wheels_unloaded():
+		var limit := -7.0 if speed<0 else 13.5
+		wheel_speed = move_toward(wheel_speed,limit,dt*48)
+	elif tumble or suspension.contacts==0:
+		wheel_speed = move_toward(wheel_speed,0,dt*(32 if brake else 1.6))
+	else:
+		wheel_speed = speed
+	var angle := -wheel_speed*dt/.435
+	wheel_spin = wrapf(wheel_spin+angle,-PI,PI)
+	if tumble:
+		# The rigid body carries the hubs. Spin around each steered axle only.
+		for wheel in wheels:
+			wheel.rotate_object_local(Vector3.RIGHT,angle)
+
 func _cut_snow():
 	if point.distance_squared_to(last_cut)<.0025:
 		return
@@ -404,22 +499,22 @@ func _cut_snow():
 		world.terrain.compress(tire)
 
 func _safe_spill_points() -> Array[Vector2]:
-	var path := world.road
+	var path := world.course.road
 	var first := checkpoint
-	var last := world.gate_indices[gate] if needs_gate() else (world.stations[stage] if stage<2 else path.size()-1)
-	if on_shortcut and gate==5:
-		path = world.shortcut
+	var last := world.course.gate_indices[gate] if needs_gate() else (world.course.stations[stage] if stage<2 else path.size()-1)
+	if on_shortcut:
+		path = world.course.shortcut
 		first = 0
 		last = path.size()-1
 	var possible: Array[Vector2] = []
 	for i in range(first,last+1):
 		var q := path[i]
-		if q.distance_to(world.road[checkpoint])<4 or world.resolve(q,1.15).distance_to(q)>.02:
+		if q.distance_to(world.course.road[checkpoint])<4 or world.resolve(q,1.15).distance_to(q)>.02:
 			continue
 		possible.append(q)
 	possible.sort_custom(func(a,b): return point.distance_squared_to(a)<point.distance_squared_to(b))
 	if possible.is_empty():
-		return [world.road[checkpoint],world.road[checkpoint]]
+		return [world.course.road[checkpoint],world.course.road[checkpoint]]
 	var nearest := possible[0]
 	for q in possible:
 		if q.distance_to(nearest)>3.1:
@@ -429,14 +524,14 @@ func _safe_spill_points() -> Array[Vector2]:
 # Torque about the downhill tire line. Once the inside wheels unload, gravity
 # can still pull them back down if the player takes the load off in time.
 func _balance(dt: float, lateral: float):
-	const HEIGHT := 1.12
+	var height: float = stats.cg_height
 	const INERTIA := 3.8
 	var angle := atan(suspension.roll)+lift_angle
 	var across := suspension.cross_load(lateral,lift_angle)
 	var down := suspension.G*cos(angle)-lateral*sin(angle)
-	risk = absf(across)*HEIGHT/(suspension.HALF_TRACK*maxf(.1,down))
+	risk = absf(across)*height/(suspension.HALF_TRACK*maxf(.1,down))
 	var side := signf(lift_angle) if lift_angle!=0 else signf(across)
-	var torque := across*HEIGHT-side*down*suspension.HALF_TRACK
+	var torque := across*height-side*down*suspension.HALF_TRACK
 	if lift_angle==0 and torque*side<=0:
 		return
 	lift_rate += (torque/INERTIA-1.35*lift_rate)*dt
@@ -457,9 +552,12 @@ func _release_chassis(last_pose: Transform3D, dt: float):
 	var pose := body.global_transform.translated_local(Tumble.CENTER)
 	var linear := (pose.origin-last_pose.origin)/dt
 	var delta := (pose.basis*last_pose.basis.transposed()).get_rotation_quaternion()
-	var angular := Vector3.ZERO
-	if delta.get_angle()>.00001:
-		angular = delta.get_axis()*wrapf(delta.get_angle(),-PI,PI)/dt
+	# For small per-frame rotations get_axis() can return the unnormalized
+	# vector part of the quaternion, losing almost all of a slow tip.
+	if delta.w<0:
+		delta = -delta
+	var axis := Vector3(delta.x,delta.y,delta.z)
+	var angular := axis.normalized()*(2*atan2(axis.length(),delta.w)/dt)
 	tumble = Tumble.new()
 	add_child(tumble)
 	tumble.launch(self,linear.limit_length(18),angular.limit_length(9))
@@ -471,7 +569,6 @@ func _release_chassis(last_pose: Transform3D, dt: float):
 	crash_goal = _open_side(crash_azimuth,pose.origin)
 	blocked_by = null
 	airtime = 0
-	powered = false
 	hold = 0
 	notice_left = 0
 
@@ -511,7 +608,7 @@ func _spill():
 			"spin":tumble.chassis.angular_velocity+Vector3(2,1+i,0),"remaining":flight,"flying":true})
 	audio.spill(drops.size()-previous_drops)
 	_update_guide()
-	notify("Truck overturned!" if drops.is_empty() else "Cargo spilled!")
+	notify("Overturned!" if drops.is_empty() else "Cargo spilled!")
 
 func _advance_drops(dt: float):
 	for drop in drops:
@@ -525,32 +622,35 @@ func _advance_drops(dt: float):
 				drop.mesh.rotation = Vector3.ZERO
 				drop.flying = false
 
-func _step_tumble(dt: float):
+func _step_tumble(dt: float, throttle: bool, brake: bool):
 	tumble.sync_pose(truck,dt)
 	var chassis := tumble.chassis
 	point = Vector2(chassis.position.x,chassis.position.z)
 	var up := chassis.basis.y.y
 	risk = 1.0-up
-	if not tumble.overturned and up<-.08:
-		_spill()
 	if point.x< -56 or point.x>208 or point.y< -204 or point.y>60:
 		recover()
 		notify("Trail boundary")
 		return
-	var submerged := point.x<26 and world.terrain.river(point)<5 and chassis.position.y< -4.5
+	# A tall body can bob just above the surface as it rolls on the riverbed.
+	var waterline := -4.0 if tumble.submerged else -4.5
+	var submerged := point.x<26 and world.terrain.river(point)<5 and chassis.position.y<waterline
 	if submerged and not tumble.submerged:
 		audio.splash(absf(chassis.linear_velocity.y))
 	tumble.submerged = submerged
-	tumble.water_time = tumble.water_time+dt if submerged else 0.0
 	tumble.read_contacts(world.terrain,audio)
 	tumble.refresh_ground(world,point)
 	_advance_drops(dt)
+	if not tumble.overturned and tumble.landed_inverted():
+		_spill()
+	powered = throttle and not brake and not submerged
+	_spin_wheels(dt,brake)
 	if tumble.overturned:
 		return
 	var in_gorge := point.x<26 and world.terrain.river(point)<5.3 and not world.terrain.bridge(point)
 	if in_gorge or submerged:
 		# The ravine has no drivable exit. An upright splash isn't a rollover.
-		if tumble.water_time>1.25 or tumble.settled>.5:
+		if tumble.settled>.5:
 			recover()
 			notify("Gorge · Towed back")
 		return
@@ -561,9 +661,10 @@ func _step_tumble(dt: float):
 	heading = atan2(-chassis.basis.z.x,chassis.basis.z.z)
 	var velocity := tumble.landing_velocity if tumble.upright_time>0 else chassis.linear_velocity
 	speed = Vector2(velocity.x,velocity.z).dot(forward(heading))
+	wheel_speed = speed
+	powered = throttle and not brake
 	audio.touchdown(-velocity.y)
 	_clear_tumble()
-	steering = 0
 	slip = 0
 	last_cut = Vector2.INF
 	acceleration = 0
@@ -600,8 +701,7 @@ func _position_truck(dt: float, reset := false, lateral := 0.0):
 		cargo_bounce = clampf(cargo_bounce+cargo_velocity*dt,0,.16)
 		if cargo_bounce==0 or cargo_bounce==.16:
 			cargo_velocity = 0
-	for parcel in parcels:
-		parcel.position.y = 1.175+cargo_bounce
+	_position_cargo()
 	suspension.settle_wheels(lift_angle)
 	for i in 4:
 		var corner: Vector2 = suspension.CORNERS[i]
@@ -617,20 +717,20 @@ func _position_truck(dt: float, reset := false, lateral := 0.0):
 		_pivot_on_tires()
 
 func needs_gate() -> bool:
-	return gate<world.ENDS[stage]
+	return gate<world.course.ends[stage]
 
 func target_point() -> Vector2:
 	if not drops.is_empty():
 		return drops[0].point
-	return world.GATES[gate] if needs_gate() else world.STOPS[stage]
+	return world.course.gates[gate] if needs_gate() else world.course.stops[stage]
 
 func _check_gate():
 	if not needs_gate() or not drops.is_empty():
 		return
-	var index := world.gate_indices[gate]
-	var dir := (world.road[index+1]-world.road[index-1]).normalized()
+	var index := world.course.gate_indices[gate]
+	var dir := (world.course.road[index+1]-world.course.road[index-1]).normalized()
 	var delta := point-target_point()
-	if absf(delta.dot(dir))>.52 or absf(delta.dot(dir.orthogonal()))>2.34:
+	if absf(delta.dot(dir))>.52 or absf(delta.dot(dir.orthogonal()))>world.course.gate_radius(gate)-.11:
 		return
 	checkpoint = index
 	gate += 1
@@ -643,7 +743,7 @@ func _check_gate():
 		notify(NAMES[stage])
 
 func _check_stop(dt: float):
-	if not drops.is_empty() or needs_gate() or point.distance_to(world.STOPS[stage])>4 or absf(speed)>.42:
+	if not drops.is_empty() or needs_gate() or point.distance_to(world.course.stops[stage])>4 or absf(speed)>.42:
 		hold = 0
 		return
 	hold += dt
@@ -656,7 +756,7 @@ func _check_stop(dt: float):
 		speed = 0
 		return
 	parcels[stage].visible = false
-	checkpoint = world.stations[stage]
+	checkpoint = world.course.stations[stage]
 	stage += 1
 	notify("Delivered!" if stage==1 else "Return to depot")
 	_update_guide()
@@ -666,8 +766,12 @@ func _update_guide():
 		drops.reverse()
 	guide = target_point()
 	# The trestle is the only crossing. Otherwise the driver chooses the line.
-	if gate==1 and guide.y< -29 and point.y> -28:
-		guide = Vector2(3,-29)
+	var course := world.course
+	if course.has_bridge and gate==course.bridge_gate:
+		var entry := course.bridge_entry()
+		var direction := 1.0 if course.backwards else -1.0
+		if (guide.y-entry.y)*direction>0 and (entry.y-point.y)*direction>1:
+			guide = entry
 
 func _follow(dt: float):
 	camera_yaw = lerp_angle(camera_yaw,heading,minf(1,dt*4.3))
@@ -753,18 +857,18 @@ func _tour():
 				drive(1.0/60,false,false,0,false,true)
 			_follow(1.0)
 		if view in ["bridge","lake","delivery","fork","lift","ridge","lookout","birch"]:
-			var index: int = {"bridge":world.gate_indices[1]-7,"lake":world.gate_indices[2]-7,"delivery":world.stations[0]-7,
-				"fork":world.fork_index-6,"lift":world.road.find(Vector2(60,-155))-6,
-				"ridge":world.gate_indices[6]-11,"lookout":world.stations[1]-9,
-				"birch":world.gate_indices[9]-6}[view]
+			var index: int = {"bridge":world.course.gate_indices[1]-7,"lake":world.course.gate_indices[2]-7,"delivery":world.course.stations[0]-7,
+				"fork":world.course.fork_index-6,"lift":world.course.road.find(Vector2(60,-155))-6,
+				"ridge":world.course.gate_indices[6]-11,"lookout":world.course.stations[1]-9,
+				"birch":world.course.gate_indices[9]-6}[view]
 			gate = {"bridge":1,"lake":2,"delivery":4,"fork":5,"lift":5,"ridge":6,"lookout":7,"birch":9}[view]
 			world.mark_progress(gate)
-			checkpoint = world.gate_indices[gate-1] if gate else 0
+			checkpoint = world.course.gate_indices[gate-1] if gate else 0
 			stage = 0 if view in ["bridge","lake","delivery"] else (2 if view=="birch" else 1)
 			parcels[0].visible = stage==0
 			parcels[1].visible = stage<2
-			point = world.road[index]
-			var d := world.road[index+1]-point
+			point = world.course.road[index]
+			var d := world.course.road[index+1]-point
 			heading = atan2(d.x,-d.y)
 			camera_yaw = heading
 			time_driving = 14
@@ -821,7 +925,7 @@ func _roll_test():
 	stage = 1
 	parcels[0].visible = false
 	gate = 6
-	checkpoint = world.gate_indices[5]
+	checkpoint = world.course.gate_indices[5]
 	world.mark_progress(gate)
 	recover()
 	point = Vector2(148,-127)
@@ -830,13 +934,16 @@ func _roll_test():
 	_position_truck(1.0/60,true)
 	_follow(1)
 	var minimum_up := 1.0
-	for frame in 540:
+	for frame in 900:
 		await get_tree().physics_frame
 		drive(1.0/60,frame>15,false,0)
 		minimum_up = minf(minimum_up,body.global_basis.y.y)
 		if frame%60==0:
 			print("Rollover test ",frame," up=",body.global_basis.y.y," at ",body.global_position)
+		if minimum_up<-.8 and (not tumble or tumble.overturned):
+			break
 	print("Minimum up: ",minimum_up," spills: ",drops.size())
+	var landed := (not tumble and drops.is_empty()) or (tumble and tumble.landed_inverted() and drops.size()==1)
 	audio.stop_loops()
 	await get_tree().create_timer(.16).timeout
-	get_tree().quit(0 if minimum_up<-.8 and drops.size()==1 else 1)
+	get_tree().quit(0 if minimum_up<-.8 and landed else 1)

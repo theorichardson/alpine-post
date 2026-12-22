@@ -4,6 +4,10 @@ render_mode ambient_light_disabled;
 
 uniform sampler2D tracks : hint_default_black, filter_linear, repeat_disable;
 uniform vec2 tile_origin;
+uniform vec2 lake_center;
+uniform vec2 lake_radius;
+uniform bool has_lake;
+uniform bool overcast;
 global uniform mat4 world_to_truck;
 varying vec2 track_uv;
 varying vec2 map_pos;
@@ -52,6 +56,9 @@ void fragment() {
 	float detail = 1.0-smoothstep(.13,.56,footprint);
 	// Broad wind-scoured planes, without the old brown/gray mottling in shade.
 	vec3 powder = vec3(.834,.864,.895) + .025*smoothstep(.32,.68,drift);
+	if (overcast) {
+		powder *= vec3(.84,.87,.91);
+	}
 	powder += (.011*smoothstep(.78,.94,wind)+.014*grain)*detail;
 	float strata = fract(altitude*.59+dot(p,vec2(.065,-.041))+drift*.93);
 	vec3 slate = mix(vec3(.35,.38,.45),vec3(.56,.55,.56),drift);
@@ -59,6 +66,11 @@ void fragment() {
 	slate += grain*.068*detail;
 	float cover = smoothstep(.55,.74,snow_cover+(drift-.53)*.14);
 	vec3 pigment = mix(slate,powder,cover);
+	// A faint wind-packed line helps read blind bends on a new survey.
+	vec3 packed = overcast ? vec3(.43,.54,.66) : vec3(.61,.71,.81);
+	pigment = mix(pigment,packed,.53*UV.x*cover);
+	// Windblown powder softens the packed line and catches more light.
+	pigment = mix(pigment,vec3(.94,.965,.995),UV2.x*cover*(.36+.28*wind));
 	vec2 snow = texture(tracks,track_uv).rg;
 	float exposed = smoothstep(.065,.24,shelf);
 	pigment = mix(pigment,slate+vec3(.09,.08,.08),exposed);
@@ -67,8 +79,8 @@ void fragment() {
 	pigment *= 1.0-.12*smoothstep(.06,.14,snow.r)*(1.0-smoothstep(.14,.33,snow.r));
 
 	// Match the gameplay lake outline but give the ice a soft, frosted shore.
-	float basin = length((p-vec2(-6,-63))/vec2(24,15))+.042*sin(dot(p,vec2(.42,.31)));
-	ice_surface = 1.0-smoothstep(.96,1.015,basin);
+	float basin = length((p-lake_center)/lake_radius)+.042*sin(dot(p,vec2(.42,.31)));
+	ice_surface = has_lake ? 1.0-smoothstep(.96,1.015,basin) : 0.0;
 	if (ice_surface>0.0) {
 		float pools = drift_noise(p*.147+vec2(11.0,6.0));
 		float rim = smoothstep(.76,.995,basin+(drift-.5)*.11);

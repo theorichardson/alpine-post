@@ -256,6 +256,189 @@ def woodland():
     save("MailCase",(1,0,3))
 
 
+def mail_badge(y, z, face=1):
+    box(0, y, z, .36, .224, .036, cream, .015)
+    for s in [-1, 1]:
+        box(.082*s, y+.044, z+face*.022, .203, .023, .014, rust, roll=32*s)
+
+
+def running_gear(mirror_z):
+    box(0, .51, 0, 1.44, .28, 3.03, ink, .07)
+    for s in [-1, 1]:
+        box(s*.91, .477, 0, .20, .098, 1.05, bumper, .024)
+        box(s*.95, 1.414, mirror_z, .23, .062, .077, bumper, .012)
+        box(s*1.052, 1.487, mirror_z, .114, .23, .123, ink, .025)
+        box(s*1.052, 1.487, mirror_z+.062, .085, .167, .018, sky)
+        box(0, .548, 1.738*s, .423, .122, .026, "FFD675", .012)
+
+
+def pickup():
+    gold, ochre, chrome = "F5AD36", "C47825", "9CAEB9"
+    running_gear(-.49)
+    # Deep open bed, black rail caps and a squared, raised hood.
+    box(0, .826, 0, 1.79, .605, 3.29, gold, .061)
+    box(0, 1.178, -.655, 1.78, .25, 1.98, gold, .057)
+    box(0, 1.306, -1.13, 1.03, .108, .95, gold, .045)
+    box(0, 1.152, .97, 1.59, .046, 1.20, ink)
+    box(0, 1.198, 1.576, 1.74, .321, .142, gold, .024)
+    box(0, 1.35, 1.58, 1.78, .053, .15, ink, .012)
+    box(0, 1.223, 1.654, .32, .061, .03, ink, .01)
+    box(0, .963, 1.649, 1.36, .155, .018, cream)
+    mail_badge(.96, 1.68)
+    # The windshield slopes back between the lower cowl and roof.
+    def cab(y, nose):
+        return [(x, y, z) for x, z in [(-.826,nose),(.826,nose),(.826,.35),(-.826,.35)]]
+    loft([cab(1.245,-.667),cab(1.88,-.437)], [[glass]])
+    box(0, 1.829, -.466, 1.47, .046, .017, sky, pitch=20)
+    box(0, 1.88, -.053, 1.738, .075, .932, ink, .022)
+    box(0, 1.964, -.058, 1.82, .156, 1.014, gold, .06)
+    for x in [-.66, -.33, 0, .33, .66]:
+        box(x, 2.061, -.417, .124, .071, .21, ink, .017)
+        box(x, 2.076, -.505, .101, .061, .073, "FFBD48", .014)
+    # Tubular headache rack and diagonal braces sit outside the cargo slots.
+    bough((-.784,1.864,.46),(.784,1.864,.46),.063,.063,ink,8)
+    for s in [-1, 1]:
+        bough((s*.784,1.3,.46),(s*.784,1.865,.46),.063,.063,ink,8)
+        bough((s*.784,1.788,.46),(s*.784,1.37,1.004),.053,.053,bumper,8)
+        box(s*.802,1.566,-.55,.114,.708,.094,gold,.014,pitch=20)
+        box(s*.802,1.57,.297,.119,.644,.165,gold,.018)
+        box(s*.837,1.56,-.291,.029,.589,.049,ink)
+        box(s*.896,1.195,.151,.034,.055,.21,ink,.01)
+        box(s*.821,1.225,.951,.143,.296,1.31,gold,.023)
+        box(s*.821,1.365,.968,.154,.055,1.36,ink,.012)
+        box(s*.897,1.026,0,.018,.087,3.125,cream)
+        box(s*.899,.953,0,.02,.044,3.125,ochre)
+        for z in [-1.017, 1.017]:
+            box(.898*s,.886,z,.273,.156,1.028,ink,.039)
+            for end in [-1,1]:
+                box(.898*s,.691,z+end*.457,.265,.414,.143,ink,.03,pitch=-end*20)
+        box(s*.756,1.042,1.652,.19,.484,.067,ink,.026)
+        for y, col in [(1.154,"FF4935"),(1.006,"FFB347"),(.895,cream)]:
+            box(s*.756,y,1.695,.135,.171 if y>1.1 else .083,.037,col,.009)
+    # Wide horizontal grille with inset headlights and a steel tow bumper.
+    box(0,.946,-1.648,1.743,.511,.112,ink,.045)
+    for y in [.795,.892,.989,1.086]:
+        box(0,y,-1.712,1.003,.044,.033,chrome,.01)
+    box(0,.937,-1.733,.30,.173,.042,ink,.014)
+    box(0,.937,-1.76,.193,.091,.023,gold,.008)
+    for s in [-1,1]:
+        box(s*.676,1.003,-1.71,.318,.214,.064,chrome,.019)
+        box(s*.676,1.003,-1.744,.265,.162,.033,"FFFBE1",.014)
+        box(s*.676,.815,-1.716,.265,.083,.041,"FFAE34",.012)
+        box(0,.56,1.627*s,1.94,.234,.212,bumper,.04)
+        box(s*.53,.559,-1.738,.254,.157,.081,ink,.014)
+        box(s*.53,.519,-1.791,.163,.116,.064,rust,.018)
+    save("Pickup", (-1.6, 0, 0))
+
+
+def van():
+    teal, deep = "26B4AF", "17696D"
+    running_gear(-1.292)
+    # A curved beltline drops to a V under the split windshield. Each ring
+    # has the same corners so the two paint colors share a clean seam.
+    def ring(y, inset=0, sweep=False):
+        edge = [(0,.712),(.106,.752),(.211,.84),(.327,1.013),(.475,1.171),(.64,1.238)]
+        corners = [(.755,-1.62),(.84,-1.54),(.878,-1.413),
+                   (.878,1.414),(.84,1.54),(.755,1.62),(.64,1.647)]
+        half = [(x, h if sweep else y, -1.647) for x,h in edge]
+        half += [(x,y,z) for x,z in corners]
+        outline = half + [(-x,h,z) for x,h,z in half[:0:-1]]
+        return [(x*(1-inset/.878),h,z*(1-inset/1.647)) for x,h,z in outline]
+    loft([ring(.525,.065),ring(.602),ring(1.238,sweep=True),ring(1.907),ring(1.979,.048)],
+         [[deep],[teal],[cream],[cream]])
+    # Rolled rain gutter, domed cap and a short wooden luggage rack.
+    loft([ring(1.944),ring(1.967,-.035),ring(2.012,-.035),ring(2.099,.043),ring(2.148,.155)],
+         [[deep],[cream],[cream],[cream]])
+    for z in [.317,1.279]:
+        box(0,2.174,z,1.58,.072,.083,bumper,.014)
+        box(0,2.308,z,1.566,.056,.053,ink,.012)
+    for i in range(-4,5):
+        box(i*.16,2.227,.798,.138,.055,1.055,"BA7348",.009)
+    for s in [-1,1]:
+        box(s*.752,2.316,.798,.062,.064,1.084,ink,.014)
+        for z in [.317,1.279]:
+            box(s*.752,2.205,z,.065,.256,.066,ink,.013)
+        # Windows have separate gaskets, painted pillars and thin skylight reflections.
+        for z, width in [(-.917,.905),(-.12,.525),(.506,.525),(1.132,.525)]:
+            box(s*.872,1.593,z,.061,.562,width,ink,.029)
+            box(s*.899,1.593,z,.035,.506,width-.052,glass,.017)
+            box(s*.919,1.791,z,.011,.035,width-.124,sky)
+        box(s*.918,1.59,-.92,.016,.528,.039,cream)
+        box(s*.88,1.238,0,.053,.059,2.879,cream,.014)
+        box(s*.883,1.122,-.576,.042,.049,.181,ink,.012)
+        box(s*.887,1.122,-.221,.042,.049,.151,ink,.012)
+        for i in range(5):
+            box(s*.881,1.013+i*.043,1.186,.026,.023,.335,deep,.006)
+        # Rounded wheel eyebrows in body color.
+        for z in [-1.017,1.017]:
+            for k in range(7):
+                a = (k-3)*pi/7
+                box(s*.907,.416+.483*cos(a),z+.483*sin(a),.203,.103,.264,teal,.022,pitch=a*180/pi)
+        for z in [-1.649,1.649]:
+            box(s*.331,1.597,z, .616,.555,.067,ink,.032)
+            box(s*.331,1.597,z*1.018, .56,.499,.042,glass,.021)
+            box(s*.331,1.784,z*1.033, .498,.039,.014,sky)
+        # Round lamps, amber turn signals and upright rear lights.
+        for r,z,col in [(.179,-1.659,ink),(.158,-1.694,cream),(.124,-1.724,"FFFBE1")]:
+            cone(s*.538,.868,z,r,r,.049,col,16,"z")
+        cone(s*.577,1.28,-1.672,.069,.069,.051,"FFA432",12,"z",.009)
+        box(s*.625,.883,1.646,.161,.357,.074,cream,.036)
+        box(s*.625,.924,1.69,.121,.192,.053,"FF4935",.023)
+        box(s*.625,.774,1.69,.121,.074,.051,"FFB347",.018)
+        box(0,.55,1.631*s,1.901,.166,.198,cream,.063)
+        box(0,.544,1.637*s,1.92,.052,.203,bumper,.022)
+    for i in range(4):
+        box(0,.753+i*.053,1.65,.718,.026,.026,deep,.006)
+    box(0,1.117,1.667,.253,.064,.049,ink,.015)
+    cone(0,1.167,-1.67,.236,.236,.072,deep,20,"z",.012)
+    mail_badge(1.167,-1.723,-1)
+    mail_badge(1.586,1.731)
+    save("Van", (1.6, 0, 0))
+
+
+def assembled_vehicle(name):
+    """Make a standalone Blender view using the game's shared wheels and deliveries."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for library, objects in [("Fleet",[name]), ("AlpinePost",["Wheel"]),
+                             ("Woodland",["KraftParcel","MailCase"])]:
+        with bpy.data.libraries.load(str(ROOT / "art" / (library + ".blend"))) as (_, data):
+            data.objects = objects
+        for ob in data.objects:
+            bpy.context.collection.objects.link(ob)
+            groups[ob.name] = ob
+    groups[name].location = (0,0,.18)
+    groups["Wheel"].location = (-.886,1.017,.435)
+    for x,z in [(.886,-1.017),(-.886,1.017),(.886,1.017)]:
+        copy("Wheel",x,.435,z)
+    y,z = (2.255,.798) if name=="Van" else (1.175,1)
+    for x,key in [(-.36,"KraftParcel"),(.36,"MailCase")]:
+        groups[key].location = (x,-z,y+.18)
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                view = area.spaces.active
+                view.shading.color_type = "VERTEX"
+                view.overlay.show_overlays = False
+                view.region_3d.view_location = (0,0,1.45 if name=="Van" else 1.13)
+                view.region_3d.view_distance = 6.25
+                view.region_3d.view_rotation = Vector((-4,-5,-1.9)).to_track_quat("-Z","Y")
+    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "art" / (name + ".blend")))
+
+
+if "--fleet" in sys.argv or "--assemble" in sys.argv:
+    if "--fleet" in sys.argv:
+        pickup()
+        van()
+        for screen in bpy.data.screens:
+            for area in screen.areas:
+                if area.type == "VIEW_3D":
+                    area.spaces.active.shading.color_type = "VERTEX"
+        bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "art" / "Fleet.blend"))
+    for name in ["Pickup","Van"]:
+        assembled_vehicle(name)
+    sys.exit(0)
+
+
 if "--woodland" in sys.argv:
     woodland()
     for screen in bpy.data.screens:

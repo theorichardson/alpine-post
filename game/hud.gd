@@ -1,5 +1,6 @@
 extends Control
 
+const Fleet = preload("res://fleet.gd")
 const INK = Color("203b3b")
 const PAPER = Color("fff3d4")
 const HONEY = Color("ffbe56")
@@ -11,6 +12,11 @@ var bold := SystemFont.new()
 var medium := SystemFont.new()
 var button := Rect2()
 var secondary := Rect2()
+var vehicles: Array[Rect2] = []
+var classic := Rect2()
+var random_map := Rect2()
+var shuffle := Rect2()
+var change := Rect2()
 var hover := false
 
 func _ready():
@@ -21,14 +27,27 @@ func _ready():
 	medium.font_weight = 600
 
 func _gui_input(event: InputEvent):
-	if game.mode==game.Mode.DRIVING:
+	if game.mode in [game.Mode.DRIVING,game.Mode.LOADING]:
 		return
 	if event is InputEventMouseMotion:
 		hover = button.has_point(event.position)
-		mouse_default_cursor_shape = CURSOR_POINTING_HAND if hover or secondary.has_point(event.position) else CURSOR_ARROW
+		mouse_default_cursor_shape = CURSOR_ARROW
+		for rect in [button,secondary,classic,random_map,shuffle,change]+vehicles:
+			if rect.has_point(event.position):
+				mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+		for i in vehicles.size():
+			if vehicles[i].has_point(event.position):
+				game.select_vehicle(Fleet.MODELS.keys()[i])
+				return
 		if button.has_point(event.position):
 			game.action()
+		elif classic.has_point(event.position) or random_map.has_point(event.position):
+			game.select_map(random_map.has_point(event.position))
+		elif shuffle.has_point(event.position):
+			game.shuffle_map()
+		elif change.has_point(event.position):
+			game.change_route()
 		elif secondary.has_point(event.position):
 			if game.mode==game.Mode.PAUSED:
 				game.start()
@@ -60,15 +79,102 @@ func _action(p: Vector2, label: String):
 	draw_line(q-Vector2(10,0),q+Vector2(9,0),INK,3,true)
 	draw_polyline(PackedVector2Array([q+Vector2(2,-8),q+Vector2(10,0),q+Vector2(2,8)]),INK,3,true)
 
+func _vehicle_picker(p: Vector2):
+	_panel(Rect2(p,Vector2(354,87)),17,Color(SHADOW,.94))
+	var keys := Fleet.MODELS.keys()
+	for i in keys.size():
+		var rect := Rect2(p+Vector2(5+i*116,5),Vector2(112,44))
+		vehicles.append(rect)
+		var model: Dictionary = Fleet.MODELS[keys[i]]
+		var active: bool = game.vehicle==keys[i]
+		if active or rect.has_point(get_local_mouse_position()):
+			_panel(rect,12,PAPER if active else Color(PAPER,.14))
+		draw_circle(rect.get_center()-Vector2(36,0),7,model.paint,true,-1,true)
+		_text(model.label,rect.get_center()+Vector2(10,6),18,INK if active else LIGHT,true)
+	_text("%d km/h"%roundi(game.stats.top_speed*3.6),p+Vector2(52,72),16,HONEY,true)
+	draw_line(p+Vector2(102,57),p+Vector2(102,76),Color(PAPER,.35))
+	_text(game.stats.summary,p+Vector2(226,72),16,LIGHT,true,false)
+
+func _map_picker(p: Vector2):
+	var generated: bool = game.selected!=game.classic
+	classic = Rect2(p+Vector2(5,5),Vector2(170,44))
+	random_map = Rect2(p+Vector2(179,5),Vector2(170,44))
+	_panel(Rect2(p,Vector2(354,54)),17,Color(SHADOW,.94))
+	for rect: Rect2 in [classic,random_map]:
+		var active := (rect==random_map)==generated
+		if active or rect.has_point(get_local_mouse_position()):
+			_panel(rect,12,PAPER if active else Color(PAPER,.14))
+		_text("Random map" if rect==random_map else "Frostline Pass",
+			rect.get_center()+Vector2(0,6),18,INK if active else LIGHT,true)
+	if not generated:
+		return
+	var c = game.selected
+	var origin := Vector2(size.x-284,38)
+	_panel(Rect2(origin,Vector2(246,360)),20,Color(SHADOW,.94))
+	var center := origin+Vector2(123,0)
+	_text(c.REGIONS[c.region],center+Vector2(0,31),21,PAPER,true)
+	_text("Route #%06d"%c.map_seed,center+Vector2(0,52),14,Color(LIGHT,.82),true,false)
+	var bounds := Rect2(Vector2.ZERO,Vector2.ZERO)
+	for q in c.road:
+		bounds = bounds.expand(q)
+	var scale_factor := 166.0/maxf(bounds.size.x,bounds.size.y)
+	var offset := center+Vector2(0,155)-bounds.get_center()*scale_factor
+	if c.has_lake:
+		var shore := PackedVector2Array()
+		for i in 40:
+			shore.append(offset+(c.lake+c.radii*Vector2.from_angle(i*TAU/40))*scale_factor)
+		draw_colored_polygon(shore,Color("548faa"))
+	var line := PackedVector2Array()
+	for q in c.road:
+		line.append(offset+q*scale_factor)
+	draw_polyline(line,LIGHT,2.5,true)
+	if c.has_bridge:
+		var deck := offset+Vector2(c.deck_x,-36)*scale_factor
+		for x in [-3,3]:
+			draw_line(deck+Vector2(x,-7),deck+Vector2(x,7),HONEY,2,true)
+	for i in range(0,c.shortcut.size()-3,5):
+		draw_line(offset+c.shortcut[i]*scale_factor,offset+c.shortcut[i+3]*scale_factor,HONEY,2,true)
+	for q in c.stops:
+		var marker: Vector2 = offset+q*scale_factor
+		draw_circle(marker,6,SHADOW,true,-1,true)
+		draw_circle(marker,4,HONEY,true,-1,true)
+	var arrow := line[0].direction_to(line[5])
+	var side := arrow.orthogonal()*6
+	draw_circle(line[0],9,SHADOW,true,-1,true)
+	draw_colored_polygon(PackedVector2Array([line[0]+arrow*9,line[0]-arrow*5+side,line[0]-arrow*5-side]),Color("70d6af"))
+	var features := PackedStringArray()
+	if c.has_bridge:
+		features.append("Trestle")
+	if c.has_lake:
+		features.append("Ice")
+	features.append(c.branch_names[1])
+	_text("  ·  ".join(features),center+Vector2(0,266),15,HONEY,true)
+	_text("%d gates   •   %d m   •   ↑%d m"%[c.gates.size(),roundi(c.length_m),roundi(c.climb_m)],
+		center+Vector2(0,289),15,LIGHT,true,false)
+	shuffle = Rect2(origin+Vector2(13,304),Vector2(220,43))
+	_panel(shuffle,12,Color(PAPER,.24 if shuffle.has_point(get_local_mouse_position()) else .11))
+	_text("Shuffle map   ·   N",shuffle.get_center()+Vector2(0,6),17,HONEY,true)
+
 func _draw():
 	var center := size*.5
+	vehicles.clear()
+	classic = Rect2()
+	random_map = Rect2()
+	shuffle = Rect2()
+	change = Rect2()
 	var driving: bool = game.mode==game.Mode.DRIVING
 	if driving:
 		mouse_default_cursor_shape = CURSOR_ARROW
 		_drive_hud()
 		return
+	if game.mode==game.Mode.LOADING:
+		mouse_default_cursor_shape = CURSOR_ARROW
+		draw_rect(Rect2(Vector2.ZERO,size),Color(SHADOW,.78))
+		_mail(center-Vector2(0,22),HONEY,INK,1.38)
+		_text("Preparing route…",center+Vector2(0,36),25,PAPER,true)
+		return
 	if game.mode==game.Mode.TITLE:
-		var p := Vector2(size.x*.066,center.y-166)
+		var p := Vector2(size.x*.066,center.y-234)
 		var shade := Color(.039,.12,.126,.81)
 		var clear := Color(shade,0.0)
 		draw_polygon(PackedVector2Array([Vector2.ZERO,Vector2(size.x*.54,0),Vector2(size.x*.54,size.y),Vector2(0,size.y)]),
@@ -80,16 +186,18 @@ func _draw():
 		_text("Post",p+Vector2(2,188),119,SHADOW)
 		_text("Alpine",p+Vector2(0,86),96,PAPER)
 		_text("Post",p+Vector2(0,181),119,PAPER)
-		_text("Frostline Pass",p+Vector2(0,228),26,LIGHT)
-		_action(p+Vector2(0,267),"Start route")
+		_vehicle_picker(p+Vector2(0,217))
+		_map_picker(p+Vector2(0,314))
+		_action(p+Vector2(0,391),"Start route")
 		secondary = Rect2(29,size.y-67,102,48)
 		_text("Quit",Vector2(49,size.y-34),18,LIGHT,false,false)
-		_text("Press Return to drive",Vector2(147,size.y-34),17,LIGHT,false,false)
+		_text("1–3   Vehicle      ← →   Map      Return   Drive",Vector2(147,size.y-34),17,LIGHT,false,false)
 		return
 	var paused: bool = game.mode==game.Mode.PAUSED
 	draw_rect(Rect2(Vector2.ZERO,size),Color(.038,.101,.106,.52))
 	_panel(Rect2(center-Vector2(245,197),Vector2(490,394)),27,INK)
-	_mail(center-Vector2(0,139),HONEY,INK,1.38)
+	var route: String = "Route #%06d"%game.selected.map_seed if game.selected.map_seed else "Frostline Pass"
+	_text(route,center+Vector2(0,-133),19,HONEY,true)
 	_text("Route paused" if paused else "Route complete!",center+Vector2(0,-70),42,PAPER,true)
 	if paused:
 		_text("WASD   Drive     •     Space   Crawl     •     E   Winch",center+Vector2(0,-18),17,LIGHT,true,false)
@@ -98,14 +206,17 @@ func _draw():
 		_text("Both parcels delivered.",center+Vector2(0,-18),21,LIGHT,true,false)
 		_text("%d clean gates   •   %d rollovers"%[game.clean_gates,game.rolls],center+Vector2(0,14),19,HONEY,true,false)
 	_action(center+Vector2(-121,56),"Resume" if paused else "Drive again")
-	secondary = Rect2(center+Vector2(-114,132),Vector2(228,47))
-	_text("Restart route" if paused else "Quit",center+Vector2(0,164),17,PAPER,true,false)
+	secondary = Rect2(center+Vector2(-179,132),Vector2(166,47))
+	change = Rect2(center+Vector2(0,132),Vector2(185,47))
+	for rect: Rect2 in [secondary,change]:
+		var label := "Map & vehicle  ·  C" if rect==change else ("Restart route" if paused else "Quit")
+		_text(label,rect.get_center()+Vector2(0,6),17,HONEY if rect.has_point(get_local_mouse_position()) else PAPER,true,false)
 
 func _drive_hud():
 	var center := Vector2(roundf(size.x*.5),38)
 	var tint := Color(SHADOW,.86)
 	if game.tumble and game.tumble.overturned:
-		var label := "Truck flipped" if game.drops.is_empty() else "Truck flipped · Cargo spilled"
+		var label := "Flipped" if game.drops.is_empty() else "Flipped · Cargo spilled"
 		_panel(Rect2(center-Vector2(202,22),Vector2(404,44)),16,tint)
 		_text(label+"    •    R to recover",center+Vector2(0,6),16,HONEY,true)
 		return
@@ -183,7 +294,7 @@ func _objective(p: Vector2,distance: float):
 	elif game.needs_gate():
 		draw_line(flag+Vector2(0,-8),flag+Vector2(0,8),PAPER,2,true)
 		draw_colored_polygon(PackedVector2Array([flag+Vector2(0,-8),flag+Vector2(13,-4),flag+Vector2(0,1)]),PAPER)
-		_text("%d/%d"%[game.gate+1,game.world.GATES.size()],flag+Vector2(19,5),15,PAPER)
+		_text("%d/%d"%[game.gate+1,game.world.course.gates.size()],flag+Vector2(19,5),15,PAPER)
 	else:
 		_mail(flag+Vector2(6,0),PAPER,INK,.6)
 		var destination: String = ["Cabin","Ridge","Depot"][game.stage]

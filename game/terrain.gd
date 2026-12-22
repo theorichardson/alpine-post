@@ -6,6 +6,9 @@ const LOW := Vector2(-60,-208)
 const COLS := 544
 const ROWS := 544
 const TILE := 32
+const Course = preload("res://course.gd")
+var course: Course
+var chute := PackedByteArray()
 var elevations := PackedFloat32Array()
 var trail := PackedFloat32Array()
 var rock := PackedFloat32Array()
@@ -110,19 +113,24 @@ func distance(p: Vector2) -> float:
 	return trail[_index(p+Vector2(.25,.25))]
 
 func bridge(p: Vector2) -> bool:
-	return absf(p.x-3.0)<=2.05 and p.y>=-43 and p.y<=-29
+	return course.has_bridge and absf(p.x-course.deck_x)<=2.05 and p.y>=-43 and p.y<=-29
 
 func river(p: Vector2) -> float:
-	return absf(p.y+36+sin((p.x-3)*.17)*1.3)
+	if not course.has_bridge:
+		return INF
+	return absf(p.y+36+sin((p.x-course.deck_x)*.17)*1.3)
 
 func basin(p: Vector2) -> float:
-	return ((p-Vector2(-6,-63))/Vector2(24,15)).length()+.042*sin(p.x*.42+p.y*.31)
+	return course.basin(p)
 
 func ice(p: Vector2) -> bool:
 	return basin(p)<1.0
 
 func powder(p: Vector2) -> bool:
-	return (p-Vector2(79,4)).length()<13 or (p-Vector2(104,-37)).length()<9
+	for i in course.drifts.size():
+		if p.distance_to(course.drifts[i])<course.drift_sizes[i]:
+			return true
+	return false
 
 func impact_surface(p: Vector2, include_deck := true) -> StringName:
 	if include_deck and bridge(p):
@@ -134,6 +142,8 @@ func impact_surface(p: Vector2, include_deck := true) -> StringName:
 	return &"powder" if powder(p) else &"snow"
 
 func steep(p: Vector2) -> bool:
+	if course.map_seed:
+		return chute[_index(p)]!=0
 	return p.x>51 and p.x<96 and p.y> -131.5 and p.y< -112
 
 func _mass(p: Vector2, peak: Vector2, span: Vector2) -> float:
@@ -143,7 +153,12 @@ func _base(p: Vector2) -> float:
 	var x := p.x
 	var z := p.y
 	var h := 2.3+sin(x*.13+z*.08)*1.6+cos(z*.21)*.89
-	h += 55*_mass(p,Vector2(119,-178),Vector2(117,100))
+	if course.map_seed:
+		for mass: Vector4 in course.mountains:
+			h += mass.w*(1.0-smoothstep(0,mass.z,p.distance_to(Vector2(mass.x,mass.y))))
+		return h
+	var peak := course.shortcut[-1]+Vector2(11,-43)
+	h += 55*_mass(p,peak,Vector2(117,100))
 	h += 31*_mass(p,Vector2(23,-190),Vector2(43,94))
 	h += 24*_mass(p,Vector2(187,-64),Vector2(71,82))
 	h += 24*_mass(p,Vector2(-39,-100),Vector2(46,60))
@@ -157,13 +172,13 @@ func _roughness(p: Vector2) -> float:
 	var x := p.x
 	var z := p.y
 	var gravel := .085*sin(x*.67-z*.9)+.075*sin(x*1.36+z*.6)*sin(z*1.4)
-	if steep(p):
+	if steep(p) and not course.powder_cut:
 		gravel += smoothstep(0,1,sin(x*1.42+z*.48))*.24
 	if powder(p):
 		gravel += sin(z*.86+x*.56)*.21
 	return gravel
 
-func _stamp_path(path: PackedVector2Array, heights: PackedFloat32Array):
+func _stamp_path(path: PackedVector2Array, heights: PackedFloat32Array, branch := false):
 	for i in range(1,path.size()):
 		var a := path[i-1]
 		var b := path[i]
@@ -176,6 +191,8 @@ func _stamp_path(path: PackedVector2Array, heights: PackedFloat32Array):
 				var d := p.distance_to(closest)
 				if d<trail[n]:
 					trail[n] = d
+					if branch:
+						chute[n] = int(i>3 and i<path.size()-3 and d<7)
 					grade[n] = lerpf(heights[i-1],heights[i],a.distance_to(closest)/a.distance_to(b))
 					cross_track[n] = (p-closest).dot((b-a).normalized().orthogonal())
 
@@ -190,19 +207,22 @@ func _slab(p: Vector2, across: Vector2, width: float, length: float, lift: float
 			var i := z*(COLS+1)+x
 			rock[i] = maxf(rock[i],lift*(1-smoothstep(.22,1.06,profile)))
 
-func bake(path: PackedVector2Array, shortcut: PackedVector2Array, stops: Array, main_grade: PackedFloat32Array, cut_grade: PackedFloat32Array):
-	for field in [elevations,trail,rock,grade,cross_track,displacement]:
+func bake(plan: Course):
+	course = plan
+	var path := course.road
+	var shortcut := course.shortcut
+	var stops := course.stops
+	for field in [elevations,trail,rock,grade,cross_track,displacement,chute]:
 		field.resize((COLS+1)*(ROWS+1))
 	trail.fill(20)
-	_stamp_path(path,main_grade)
-	_stamp_path(shortcut,cut_grade)
+	_stamp_path(path,course.grades)
+	_stamp_path(shortcut,course.cut,true)
 	var pads: Array[Vector2] = []
 	for stop: Vector2 in stops:
 		var along := (path[path.find(stop)+1]-stop).normalized()
 		pads.append(stop+along.orthogonal()*8)
 	# Exposed bedrock only in the rock chute and the wind-scoured saddle.
-	for outcrop in [Vector2(64,-120),Vector2(69,-120),Vector2(74,-122),Vector2(81,-124),
-			Vector2(144,-116),Vector2(139,-111),Vector2(131,-107)]:
+	for outcrop in course.outcrops:
 		_slab(outcrop,Vector2(.39,.921),2.14,1.16,.51)
 	for z in ROWS+1:
 		for x in COLS+1:
@@ -212,14 +232,28 @@ func bake(path: PackedVector2Array, shortcut: PackedVector2Array, stops: Array, 
 			# Below the exposed ridge make broad snowfields, not a cut road.
 			var shoulder := smoothstep(2.1*high,14.5,trail[i])
 			var bank := high*(.13+.20*sin(p.x*.18+p.y*.12))
+			if course.map_seed:
+				# On unfamiliar slopes keep a truck-width line clear of the
+				# surrounding relief. The high shoulder still falls away.
+				shoulder = smoothstep(course.shoulder_width,15,trail[i])
+				bank *= .48
 			var bench := grade[i]+clampf(cross_track[i],-3,3)*bank
 			# Both approaches share a saddle where they merge. Without a common
 			# grade, adjacent tires can sample two different elevations here.
 			var merge := p-shortcut[-1]
-			if merge.length_squared()<225:
-				var saddle := cut_grade[-1]+merge.x*.21-merge.y*.17
+			if course.map_seed:
+				# Level the two junctions regardless of which direction is uphill.
+				var fork := p-shortcut[0]
+				if fork.length_squared()<100:
+					bench = lerpf(course.cut[0],bench,smoothstep(3,10,fork.length()))
+				if merge.length_squared()<100:
+					bench = lerpf(course.cut[-1],bench,smoothstep(3,10,merge.length()))
+			elif merge.length_squared()<225:
+				var saddle := course.cut[-1]+merge.x*.21-merge.y*.17
 				bench = lerpf(saddle,bench,smoothstep(7,15,merge.length()))
-			if p.x>95 and p.y< -93 and cross_track[i]>0:
+			if course.map_seed and course.region==Course.Region.ALPINE:
+				shoulder = lerpf(shoulder,smoothstep(2.05,10,trail[i]),high)
+			elif not course.map_seed and p.x>95 and p.y< -93 and cross_track[i]>0:
 				# The exposed side falls toward the eastern valley, not into a trench.
 				shoulder = lerpf(shoulder,smoothstep(1.97,10,trail[i]),high)
 			var h := lerpf(bench,_base(p),shoulder)
@@ -232,8 +266,13 @@ func bake(path: PackedVector2Array, shortcut: PackedVector2Array, stops: Array, 
 			var knoll := .7+.45*sin(p.x*.42)*cos(p.y*.45)
 			var drift := .28*sin(p.x*.43+p.y*.14)*cos(p.y*.35)
 			var detail := _roughness(p)+drift+shoulder*knoll
-			h += zone*(detail+rock[i])
-			h = lerpf(.55,h,smoothstep(1,1.47,basin(p)))
+			# Keep ruts and rock steps, but don't stack full-strength bumps on
+			# unpredictable cross-slopes along the wheel tracks.
+			var relief := lerpf(.64,1.0,smoothstep(1.5,4,trail[i])) if course.map_seed else 1.0
+			h += zone*(detail+rock[i])*relief
+			if course.has_lake:
+				var shore := 2.25 if course.map_seed else 1.47
+				h = lerpf(course.lake_height,h,smoothstep(1,shore,basin(p)))
 			for j in pads.size():
 				var d := p.distance_squared_to(pads[j])
 				if d<81 and trail[i]>2:
@@ -242,12 +281,16 @@ func bake(path: PackedVector2Array, shortcut: PackedVector2Array, stops: Array, 
 			if p.x<33 and river(p)<7:
 				var channel := lerpf(-6.4,h,smoothstep(2.5,6.8,river(p)))
 				h = lerpf(channel,h,smoothstep(18,33,p.x))
-			if absf(p.x-3)<2.5 and absf(p.y+36)<8.5:
+			if course.has_bridge and absf(p.x-course.deck_x)<2.5 and absf(p.y+36)<8.5:
 				h = lerpf(h,DECK,smoothstep(5.7,6.9,absf(p.y+36)))
 			elevations[i] = h
 
 func render(world: Node3D):
 	fresh_material.shader = preload("res://trail.gdshader")
+	fresh_material.set_shader_parameter("lake_center",course.lake)
+	fresh_material.set_shader_parameter("lake_radius",course.radii)
+	fresh_material.set_shader_parameter("has_lake",course.has_lake)
+	fresh_material.set_shader_parameter("overcast",course.map_seed!=0 and course.region==Course.Region.SNOWFIELD)
 	var normals := PackedVector3Array()
 	var stride := COLS+1
 	normals.resize(elevations.size())
@@ -266,7 +309,10 @@ func render(world: Node3D):
 				for x in range(x0,x0+TILE+1):
 					var i := z*stride+x
 					var p := LOW+Vector2(x,z)*STEP
-					mesh.set_uv(Vector2(0,rock[i]))
+					var track := 1.0-smoothstep(1.0,2.6,trail[i]) if course.map_seed else 0.0
+					mesh.set_uv(Vector2(track,rock[i]))
+					if course.map_seed:
+						mesh.set_uv2(Vector2(float(powder(LOW+Vector2(x,z)*STEP)),0))
 					mesh.set_normal(normals[i])
 					mesh.add_vertex(Vector3(p.x,elevations[i],p.y))
 			for z in TILE:

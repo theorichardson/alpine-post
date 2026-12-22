@@ -5,7 +5,10 @@ const VEHICLE = preload("res://vehicle.gdshader")
 const SCENERY = preload("res://scenery.gdshader")
 const Backdrop = preload("res://alpine_backdrop.gd")
 const Terrain = preload("res://terrain.gd")
+const Course = preload("res://course.gd")
+const Region = Course.Region
 const CARGO = ["KraftParcel","MailCase"]
+const Fleet = preload("res://fleet.gd")
 const TREES = ["Fir0","Fir1","Birch","BlueSpruce","Lodgepole","ShorePine","Rowan"]
 const STOPS = [Vector2(21,-95),Vector2(143,-79),Vector2.ZERO]
 const FORK = Vector2(47,-124)
@@ -34,12 +37,7 @@ const POINTS = [
 ]
 const CELL = 16
 var terrain := Terrain.new()
-var road := PackedVector2Array()
-var shortcut := PackedVector2Array()
-var stations: Array[int] = []
-var fork_index: int
-var join_index: int
-var gate_indices: Array[int] = []
+var course: Course
 var pennants: Array = []
 var solids := {}
 var models := {}
@@ -78,15 +76,32 @@ class Solid:
 			"Cabin", "Depot", "Lookout": label = model
 			_: label = "Tree"
 
-func build():
-	rng.seed = 706
+static func frostline() -> Course:
+	var fixed := Course.new()
+	fixed.stops.assign(STOPS)
+	fixed.gates.assign(GATES)
+	fixed.ends.assign(ENDS)
+	var grades := [[Vector2.ZERO,4],[GATES[0],6],[Vector2(3,-28),3],
+		[GATES[1],3],[Vector2(-8,-55),.55],[Vector2(9,-69),.55],[GATES[3],3],
+		[STOPS[0],8],[GATES[4],12],[FORK,14],[Vector2(38,-151),21],
+		[Vector2(73,-167),30],[Vector2(77,-144),36],[JOIN,40],[GATES[5],44],
+		[Vector2(148,-127),45],[GATES[6],40],[Vector2(123,-104),34],
+		[STOPS[1],29],[GATES[7],21],[GATES[8],17],[GATES[9],8],
+		[GATES[10],5],[GATES[11],8],[GATES[12],4],[Vector2.ZERO,4]]
+	var cut := [[FORK,14],[Vector2(62,-120),18],[Vector2(82,-124),31],[JOIN,40]]
+	fixed.survey(POINTS,[FORK,Vector2(62,-120),Vector2(82,-124),JOIN],grades,cut)
+	return fixed
+
+func build(plan: Course):
+	course = plan
+	rng.seed = 706 if not course.map_seed else course.map_seed
 	mat.shader = SCENERY
 	paint_mat.shader = PAINT
 	body_mat.shader = VEHICLE
 	wheel_mat.shader = VEHICLE
 	wheel_mat.set_shader_parameter("wheel",true)
 	_lighting()
-	for key in CARGO + TREES + ["Truck","Wheel","Rock","Fence","Cabin","Lookout","Depot",
+	for key in CARGO + TREES + Fleet.MODELS.keys() + ["Wheel","Rock","Fence","Cabin","Lookout","Depot",
 			"Timber","Crag","CragRib","Lift","Gondola","Ice","Roof","Brush","Stump"]:
 		var path := "res://models/%s.glb" % key
 		if key in ["Brush","Stump"] and not ResourceLoader.exists(path):
@@ -95,17 +110,7 @@ func build():
 		var mesh_node = model if model is MeshInstance3D else model.find_children("*", "MeshInstance3D")[0]
 		models[key] = mesh_node.mesh
 		model.free()
-	_build_paths()
-	# Meter elevations along the fixed, surveyed route. Both branches meet at 40 m.
-	var grades := _profile(road,[[Vector2.ZERO,4],[GATES[0],6],[Vector2(3,-28),3],
-		[GATES[1],3],[Vector2(-8,-55),.55],[Vector2(9,-69),.55],[GATES[3],3],
-		[STOPS[0],8],[GATES[4],12],[FORK,14],[Vector2(38,-151),21],
-		[Vector2(73,-167),30],[Vector2(77,-144),36],[JOIN,40],[GATES[5],44],
-		[Vector2(148,-127),45],[GATES[6],40],[Vector2(123,-104),34],
-		[STOPS[1],29],[GATES[7],21],[GATES[8],17],[GATES[9],8],
-		[GATES[10],5],[GATES[11],8],[GATES[12],4],[Vector2.ZERO,4]])
-	var cut := _profile(shortcut,[[FORK,14],[Vector2(62,-120),18],[Vector2(82,-124),31],[JOIN,40]])
-	terrain.bake(road,shortcut,STOPS,grades,cut)
+	terrain.bake(course)
 	_terrain()
 	_mark_course()
 	_outposts()
@@ -123,13 +128,17 @@ func _lighting():
 	env.sky.sky_material = sky_mat
 	env.fog_enabled = true
 	env.fog_light_color = Color("b3bdd3")
-	env.fog_density = .0038
+	env.fog_density = course.fog
+	if course.map_seed and course.region==Region.TIMBER:
+		env.fog_light_color = Color("f3d6bd")
+	elif course.map_seed and course.region==Region.SNOWFIELD:
+		env.fog_light_color = Color("d5deea")
 	env.fog_sky_affect = 0.0
 	var world := WorldEnvironment.new()
 	world.environment = env
 	add_child(world)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-42,42,0)
+	sun.rotation_degrees = Vector3(course.sun_angle.x,course.sun_angle.y,0)
 	sun.shadow_enabled = true
 	# Keep the chase view in the first cascade and save detail for the treeline.
 	sun.directional_shadow_max_distance = 80
@@ -150,54 +159,17 @@ func tinted(color: Color, shader: Shader = PAINT) -> ShaderMaterial:
 func model_instance(key: String, parent: Node3D) -> MeshInstance3D:
 	var ob := MeshInstance3D.new()
 	ob.mesh = models[key]
-	match key:
-		"Truck": ob.material_override = body_mat
-		"Wheel": ob.material_override = wheel_mat
-		_: ob.material_override = paint_mat if key in CARGO else mat
-	if key=="Truck" or key=="Wheel":
+	if key in Fleet.MODELS or key=="Wheel":
+		ob.material_override = wheel_mat if key=="Wheel" else body_mat
 		# Keep small bevels and tread blocks on the one player vehicle.
 		ob.lod_bias = 16.0
+	else:
+		ob.material_override = paint_mat if key in CARGO else mat
 	parent.add_child(ob)
 	return ob
 
-func _sample(points: Array, loop: bool) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	var count := points.size()
-	for i in range(count if loop else count-1):
-		var a: Vector2 = points[i]
-		var b: Vector2 = points[(i+1)%count]
-		var prev: Vector2 = points[i-1] if loop or i>0 else a*2-b
-		var post: Vector2 = points[(i+2)%count] if loop or i+2<count else b*2-a
-		var steps := int(ceil(a.distance_to(b)/1.6))
-		for k in steps:
-			out.append(a.cubic_interpolate(b, prev, post, float(k)/steps))
-	out.append(points[0] if loop else points[-1])
-	return out
-
 func _cell(p: Vector2) -> Vector2i:
 	return Vector2i((p/CELL).floor())
-
-func _profile(path: PackedVector2Array, anchors: Array) -> PackedFloat32Array:
-	var result := PackedFloat32Array()
-	var first := 0
-	for j in range(1,anchors.size()):
-		var end := path.find(anchors[j][0],first+1)
-		assert(end>first)
-		for i in range(first,end):
-			result.append(lerpf(anchors[j-1][1],anchors[j][1],float(i-first)/(end-first)))
-		first = end
-	result.append(anchors[-1][1])
-	return result
-
-func _build_paths():
-	road = _sample(POINTS, true)
-	shortcut = _sample([FORK,Vector2(62,-120),Vector2(82,-124),JOIN], false)
-	fork_index = road.find(FORK)
-	join_index = road.find(JOIN)
-	for p in STOPS:
-		stations.append(road.find(p))
-	for p in GATES:
-		gate_indices.append(road.find(p))
 
 func road_distance(p: Vector2) -> float:
 	return terrain.distance(p)
@@ -231,10 +203,13 @@ func _end_surface(material: ShaderMaterial, casts_shadow := true):
 
 func _terrain():
 	terrain.render(self)
+	if not course.has_bridge:
+		return
 	_start_surface()
+	var deck := course.deck_x
 	for i in range(-60,33):
-		var a := Vector3(i,-5.2,-36-1.3*sin((i-3)*.17))
-		var b := Vector3(i+1,-5.2,-36-1.3*sin((i-2)*.17))
+		var a := Vector3(i,-5.2,-36-1.3*sin((i-deck)*.17))
+		var b := Vector3(i+1,-5.2,-36-1.3*sin((i+1-deck)*.17))
 		var span := Vector3(0,0,4.5)
 		_quad(a-span,b-span,b+span,a+span,Color.WHITE)
 	var water := ShaderMaterial.new()
@@ -242,8 +217,8 @@ func _terrain():
 	_end_surface(water,false)
 	# An open-sided timber trestle: its deck, not the river below, supports the tires.
 	for j in 28:
-		_box(Vector3(3,2.89,-29.25-j*.5),Vector3(4.12,.22,.482),0,Color("b07852") if j%3 else Color("93634a"))
-	for x in [1.06,4.94]:
+		_box(Vector3(deck,2.89,-29.25-j*.5),Vector3(4.12,.22,.482),0,Color("b07852") if j%3 else Color("93634a"))
+	for x in [deck-1.94,deck+1.94]:
 		_box(Vector3(x,2.74,-36),Vector3(.26,.48,14.2),0,Color("543936"))
 		for j in 6:
 			var z := -29.5-j*2.6
@@ -255,13 +230,13 @@ func _terrain():
 				brace.rotation.x = .8 if j%2 else -.8
 
 func _mark_course():
-	for i in GATES.size():
-		var k := gate_indices[i]
-		var dir := (road[k+1]-road[k-1]).normalized()
+	for i in course.gates.size():
+		var k := course.gate_indices[i]
+		var dir := (course.road[k+1]-course.road[k-1]).normalized()
 		var side := dir.orthogonal()
 		var pair: Array = []
 		for s in [-1,1]:
-			var p: Vector2 = GATES[i]+side*s*2.45
+			var p: Vector2 = course.gates[i]+side*s*course.gate_radius(i)
 			var yaw := atan2(dir.x,dir.y)
 			_box(at(p,.95),Vector3(.11,2.25,.11),yaw,Color("533d30"))
 			_box(at(p,1.09),Vector3(.13,.24,.13),yaw,Color("ffeabe"))
@@ -289,8 +264,8 @@ func _box(pos: Vector3,size: Vector3,yaw: float,col: Color) -> MeshInstance3D:
 
 func _outposts():
 	for i in 3:
-		var p: Vector2 = STOPS[i]
-		var along := (road[stations[i]+1]-p).normalized()
+		var p := course.stops[i]
+		var along := (course.road[course.stations[i]+1]-p).normalized()
 		var side := along.orthogonal()
 		var house := p+side*8
 		buildings.append(house)
@@ -319,14 +294,14 @@ func _outposts():
 		board.rotation.y = atan2(-side.x,-side.y)
 		add_child(board)
 	for j in 2:
-		var path := road if j==0 else shortcut
-		var idx := fork_index+5 if j==0 else 5
+		var path := course.road if j==0 else course.shortcut
+		var idx := course.fork_index+5 if j==0 else 5
 		var p := path[idx]
 		var dir := (path[idx+1]-p).normalized()
 		var q := p+dir.orthogonal()*3
 		_box(at(q,1.4),Vector3(.2,3,.2),0,Color("885539"))
 		var label := Label3D.new()
-		label.text = "Lift trail" if j==0 else "Steep chute"
+		label.text = course.branch_names[j]
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.position = at(q,3)
 		label.font_size = 72
@@ -337,6 +312,10 @@ func _outposts():
 func _place(key: String,p: Vector2,yaw: float,scale_factor: float,radius: float):
 	if radius==0 and not models.has(key):
 		return
+	if course.map_seed and radius>0 and key not in ["Cabin","Lookout","Depot"]:
+		# Leave room for both tires, the flags and a wide approach to each stop.
+		if road_distance(p)<3.4+radius or course.stops.any(func(stop): return stop.distance_to(p)<6+radius):
+			return
 	var chunk := Vector2i((p/72).floor())
 	var id := key + str(chunk)
 	if not batches.has(id):
@@ -350,22 +329,39 @@ func _place(key: String,p: Vector2,yaw: float,scale_factor: float,radius: float)
 		solids[k].append(Solid.new(p,radius,key))
 
 func _landmarks():
-	for p in [Vector2(32,-105),Vector2(35,-106),Vector2(38,-107),Vector2(45,-110),Vector2(51,27),Vector2(54,28)]:
+	var timber := [Vector2(32,-105),Vector2(35,-106),Vector2(38,-107),Vector2(45,-110),Vector2(51,27),Vector2(54,28)]
+	if course.map_seed:
+		timber.clear()
+		for camp in course.camps:
+			for i in 5:
+				timber.append(camp+Vector2(-5+i*3,8-i))
+	for p in timber:
 		_place("Timber",p,.38,1.14,.95)
-	for p in [Vector2(-20,-59),Vector2(-6,-65),Vector2(6,-62),Vector2(-1,-72),Vector2(12,-77)]:
-		if road_distance(p)>3.4:
+	if course.has_lake:
+		_ice_formations()
+	if not course.towers.is_empty():
+		_lift()
+
+func _ice_formations():
+	for offset in [Vector2(-14,4),Vector2(0,-2),Vector2(12,1),Vector2(5,-9),Vector2(18,-14)]:
+		var p: Vector2 = course.lake+offset
+		if road_distance(p)>3.4 and (not course.map_seed or terrain.ice(p)):
 			_place("Ice",p,rng.randf()*TAU,1.24,.77)
 	for i in 23:
-		var p := Vector2(-6,-63)+Vector2.from_angle(i*2.4)*Vector2(22,13)
+		var p := course.lake+Vector2.from_angle(i*2.4)*(course.radii-Vector2(2,2))
 		if road_distance(p)>4.5 and terrain.ice(p):
 			_place("Ice",p,i*.31,rng.randf_range(.57,1.25),.77)
-	for p in [Vector2(146,-75),Vector2(156,-77)]:
+
+func _lift():
+	for offset in [Vector2(3,4),Vector2(13,2)]:
+		var p: Vector2 = course.stops[1]+offset
 		if road_distance(p)>3:
 			_place("Lift",p,.3,1.26,.45)
 	# A real cable span ties the two approaches to the same summit.
-	var towers := [Vector2(51,-129),Vector2(57,-148),Vector2(77,-153),Vector2(103,-142),Vector2(118,-139)]
 	var previous := Vector3.ZERO
-	for p: Vector2 in towers:
+	for p: Vector2 in course.towers:
+		if course.map_seed and road_distance(p)<4:
+			continue
 		_place("Lift",p,0,1.45,.5)
 		var top := at(p,11.22)
 		if previous!=Vector3.ZERO:
@@ -395,7 +391,8 @@ func _evergreen(p: Vector2, grove: float, i: int) -> String:
 
 func _plant():
 	# Tree line, lake shore and logged clearings have different silhouettes.
-	for i in 3300:
+	var count: int = [5300,2700,3500,3800,1900][course.region] if course.map_seed else 3300
+	for i in count:
 		var p := Vector2(rng.randf_range(-55,202),rng.randf_range(-195,53))
 		var d := road_distance(p)
 		var clearing := 3.65+sin(p.x*.19)*cos(p.y*.21)*1.11
@@ -405,17 +402,38 @@ func _plant():
 			continue
 		var altitude := height(p)
 		var size := rng.randf_range(.7,1.35)
-		if altitude>27 or (p.y< -125 and p.x>80):
+		if altitude>course.tree_line or (not course.map_seed and p.y< -125 and p.x>80):
 			if d>5 and rng.randf()<.43:
 				_place("Crag" if i%3 else "CragRib",p,rng.randf()*TAU,size*1.45,1.33)
 			continue
 		var grove := sin(p.x*.23+p.y*.06)+cos(p.y*.24)
-		if p.x>75 and p.y> -45:
+		if course.map_seed:
+			if course.camps.any(func(camp): return camp.distance_to(p)<13):
+				continue
+			if absf(height(p+Vector2.RIGHT)-altitude)>.86 or absf(height(p+Vector2.UP)-altitude)>.86:
+				continue
+			var species := _evergreen(p,grove,i)
+			match course.region:
+				Region.FOREST:
+					species = "BlueSpruce" if grove>0 else "Lodgepole"
+					size *= 1.15
+				Region.TIMBER:
+					species = "Birch" if i%3 else "Rowan"
+				Region.LAKES:
+					species = "ShorePine" if grove<.65 else "Birch"
+				Region.SNOWFIELD:
+					if grove<.48:
+						continue
+					size *= .75
+			_place(species,p,rng.randf()*TAU,size,.23)
+		elif p.x>75 and p.y> -45:
 			if grove>-.5:
 				_place("Rowan" if i%4==0 else "Birch",p,rng.randf()*TAU,size,.15)
 		elif p.x<26 or grove>-.29:
 			if absf(height(p+Vector2.RIGHT)-altitude)<.86 and absf(height(p+Vector2.UP)-altitude)<.86:
 				_place(_evergreen(p,grove,i),p,rng.randf()*TAU,size,.23)
+	if course.map_seed:
+		return
 	var hollow := {
 		Vector2(-11,-9):"Lodgepole", Vector2(-9,-14):"BlueSpruce", Vector2(4,-8):"Rowan",
 		Vector2(6,-11):"Lodgepole", Vector2(5,-15):"Fir0", Vector2(-9,-21):"ShorePine",
@@ -427,6 +445,7 @@ func _plant():
 
 func _dress_ground():
 	# Small scenic props never get collision circles or affect the route seed.
+	var road := course.road
 	var accents := RandomNumberGenerator.new()
 	accents.seed = 4813
 	for i in range(1,road.size(),3):
@@ -439,7 +458,7 @@ func _dress_ground():
 			var p := patch+Vector2.from_angle(accents.randf()*TAU)*accents.randf_range(0,1.7)
 			if road_distance(p)<3.15 or terrain.basin(p)<1.02 or (p.x<33 and terrain.river(p)<5.4):
 				continue
-			if STOPS.any(func(stop): return stop.distance_to(p)<5.2) or buildings.any(func(h): return h.distance_to(p)<4.0):
+			if course.stops.any(func(stop): return stop.distance_to(p)<5.2) or buildings.any(func(h): return h.distance_to(p)<4.0):
 				continue
 			var y := height(p)
 			var ledge := absf(height(p+Vector2.RIGHT*.7)-y)+absf(height(p+Vector2.UP*.7)-y)
@@ -447,7 +466,10 @@ func _dress_ground():
 				continue
 			var scrub := y<23 and accents.randf()<.76
 			_place("Brush" if scrub else "Crag",p,accents.randf()*TAU,accents.randf_range(.64,1.13) if scrub else accents.randf_range(.18,.32),0)
-	for patch in [Vector2(32,-103),Vector2(39,-106),Vector2(47,-113),Vector2(54,28)]:
+	var clearings := [Vector2(32,-103),Vector2(39,-106),Vector2(47,-113),Vector2(54,28)]
+	if course.map_seed:
+		clearings.assign(course.camps)
+	for patch in clearings:
 		for j in 4:
 			var p: Vector2 = patch+Vector2.from_angle(accents.randf()*TAU)*accents.randf_range(1.7,5.0)
 			if road_distance(p)>3.3:
