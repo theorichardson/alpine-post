@@ -4,7 +4,7 @@ A winter delivery drive through snow, ice and narrow ridges. Drive Frostline Pas
 
 ## Share with friends
 
-Download the [latest release](https://github.com/theorichardson/alpine-post/releases/latest) for Apple silicon Macs running macOS 13 or newer.
+[Download Alpine Post for macOS (Apple silicon)](https://github.com/theorichardson/alpine-post/releases/latest/download/Alpine-Post-macOS-arm64.zip) for Macs running macOS 13 or newer.
 
 1. Unzip the download and move **Alpine Post.app** to Applications or the Desktop.
 2. The build is ad-hoc signed. If macOS blocks the first launch, open **System Settings → Privacy & Security** and choose **Open Anyway**.
