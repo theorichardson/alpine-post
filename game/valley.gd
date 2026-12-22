@@ -309,12 +309,12 @@ func _outposts():
 		label.pixel_size = .006
 		add_child(label)
 
-func _place(key: String,p: Vector2,yaw: float,scale_factor: float,radius: float):
+func _place(key: String,p: Vector2,yaw: float,scale_factor: float,radius: float,clearance := 3.4):
 	if radius==0 and not models.has(key):
 		return
 	if course.map_seed and radius>0 and key not in ["Cabin","Lookout","Depot"]:
 		# Leave room for both tires, the flags and a wide approach to each stop.
-		if road_distance(p)<3.4+radius or course.stops.any(func(stop): return stop.distance_to(p)<6+radius):
+		if road_distance(p)<clearance+radius or course.stops.any(func(stop): return stop.distance_to(p)<6+radius):
 			return
 	var chunk := Vector2i((p/72).floor())
 	var id := key + str(chunk)
@@ -389,14 +389,39 @@ func _evergreen(p: Vector2, grove: float, i: int) -> String:
 		return "BlueSpruce"
 	return "Fir0" if i%3 else "Fir1"
 
+func _grove(section: Course.Section):
+	# Alternate the close trunks across the trail. Allow for the rounded
+	# half-metre distance grid when preserving the clear line for both paths.
+	var path := course.road
+	var center := course.metres[section.index]
+	for j in range(-3,4):
+		var i := course.metres.bsearch(center+j*2.25)
+		var across := (path[i+1]-path[i-1]).normalized().orthogonal()*section.side
+		for flank in [-1,1]:
+			var inside: bool = (absi(j)<=1)==(flank==1)
+			var offset := rng.randf_range(2.65,2.95) if inside else rng.randf_range(3.6,4.35)
+			var p: Vector2 = path[i]+across*flank*offset
+			# A bend or grid rounding can pull the inner row into the buffer.
+			if road_distance(p)<2.7:
+				p += across*flank*.4
+			if course.gates.any(func(g): return p.distance_to(g)<3.55):
+				continue
+			var key := "Birch" if course.region==Region.TIMBER else "Lodgepole"
+			if j%3==0 and not inside:
+				key = "ShorePine" if course.region==Region.LAKES else "BlueSpruce"
+			_place(key,p,rng.randf()*TAU,rng.randf_range(.68,.94),.24,2.46)
+
 func _plant():
+	for section in course.sections:
+		if section.kind==Course.Hazard.GROVE:
+			_grove(section)
 	# Tree line, lake shore and logged clearings have different silhouettes.
 	var count: int = [5300,2700,3500,3800,1900][course.region] if course.map_seed else 3300
 	for i in count:
 		var p := Vector2(rng.randf_range(-55,202),rng.randf_range(-195,53))
 		var d := road_distance(p)
 		var clearing := 3.65+sin(p.x*.19)*cos(p.y*.21)*1.11
-		if d<clearing or terrain.basin(p)<1.04 or (terrain.river(p)<5 and p.x<33):
+		if d<clearing or terrain.crevice(p) or terrain.basin(p)<1.04 or (terrain.river(p)<5 and p.x<33):
 			continue
 		if buildings.any(func(h): return h.distance_to(p)<6.7):
 			continue
@@ -456,7 +481,7 @@ func _dress_ground():
 		var patch := road[i]+side*accents.randf_range(3.9,8.4)
 		for j in accents.randi_range(1,3):
 			var p := patch+Vector2.from_angle(accents.randf()*TAU)*accents.randf_range(0,1.7)
-			if road_distance(p)<3.15 or terrain.basin(p)<1.02 or (p.x<33 and terrain.river(p)<5.4):
+			if road_distance(p)<3.15 or terrain.crevice(p) or terrain.basin(p)<1.02 or (p.x<33 and terrain.river(p)<5.4):
 				continue
 			if course.stops.any(func(stop): return stop.distance_to(p)<5.2) or buildings.any(func(h): return h.distance_to(p)<4.0):
 				continue

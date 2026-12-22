@@ -2,6 +2,7 @@ extends RefCounted
 
 const Course = preload("res://course.gd")
 const Region = Course.Region
+const Hazard = Course.Hazard
 const Terrain = preload("res://terrain.gd")
 var rng := RandomNumberGenerator.new()
 var plan: Course
@@ -18,7 +19,7 @@ func generate(map_seed: int) -> Course:
 		elevations.clear()
 		_region()
 		_layout()
-		if valid(plan):
+		if valid(plan) and _sections():
 			_hazards()
 			return plan
 	# Bounded fallback to a regression-tested survey, with its actual seed.
@@ -215,44 +216,89 @@ func _order_run(branch: Array, cut: Array):
 			plan.bridge_gate = plan.gates.size()
 	plan.survey(ordered,branch,anchors,cut)
 
+# Schedule by travelled distance, including when the depot or direction changes.
+# A section occupies about 16 m. Leave a run-up and room to recover between them.
+func _sections() -> bool:
+	var choices := [Hazard.LEDGES,Hazard.GROVE,Hazard.ICE,Hazard.CREVICE]
+	choices.append([Hazard.GROVE,Hazard.LEDGES,Hazard.ICE,Hazard.GROVE,Hazard.CREVICE][plan.region])
+	var next := rng.randf_range(16,27)
+	var previous := -1
+	for i in range(3,plan.road.size()-3):
+		var distance := plan.metres[i]
+		if distance<next:
+			continue
+		var p := plan.road[i]
+		if plan.basin(p)<1.6 or (plan.has_bridge and p.distance_to(Vector2(plan.deck_x,-36))<17):
+			continue
+		if p.distance_to(plan.shortcut[0])<12 or p.distance_to(plan.shortcut[-1])<12:
+			continue
+		if plan.stops.any(func(q): return p.distance_to(q)<16):
+			continue
+		var near_gate := plan.gates.any(func(q): return p.distance_to(q)<6.5)
+		# A tilted lip on the inside of a hairpin can undercut the exit.
+		var turn := absf((p-plan.road[i-3]).angle_to(plan.road[i+3]-p))
+		var grade := absf(plan.grades[i+1]-plan.grades[i-1])/(plan.metres[i+1]-plan.metres[i-1])
+		var options := choices.filter(func(kind):
+			if kind==previous:
+				return false
+			match kind:
+				Hazard.ICE: return grade<=.29 and turn<.75 and not near_gate
+				Hazard.LEDGES: return grade<=.38 and not near_gate
+				Hazard.CREVICE: return turn<.68 and not near_gate
+			return true)
+		if options.is_empty():
+			continue
+		var kind: int = options[rng.randi_range(0,options.size()-1)]
+		plan.sections.append(Course.Section.new(kind,i,1 if rng.randi()%2 else -1))
+		previous = kind
+		next = distance+rng.randf_range(33,48)
+	# Never accept an empty opening, even on a short, reversed lake leg.
+	return not plan.sections.is_empty() and plan.metres[plan.sections[0].index]<=45 and plan.sections[0].index<plan.stations[0]
+
 func _hazards():
 	plan.drifts.clear()
 	plan.drift_sizes.clear()
 	plan.outcrops.clear()
 	var powder_count: int = [3,1,2,2,7][plan.region]
-	var rock_count: int = [1,5,2,2,1][plan.region]
-	# Spread hazards around the circuit without piling them onto deliveries,
-	# the trestle, the ice or one another.
 	var used: Array[Vector2] = plan.stops.duplicate()
 	if plan.has_bridge:
 		used.append(Vector2(plan.deck_x,-36))
 	for attempt in 120:
-		if powder_count+rock_count==0:
+		if powder_count==0:
 			break
-		var k := rng.randi_range(5,plan.road.size()-6)
-		var p := plan.road[k]
+		var p := plan.road[rng.randi_range(5,plan.road.size()-6)]
 		if plan.basin(p)<1.8 or used.any(func(q): return p.distance_to(q)<27):
 			continue
+		var radius := rng.randf_range(10,21)
+		if plan.sections.any(func(s): return s.kind==Hazard.ICE and p.distance_to(plan.road[s.index])<radius+8):
+			continue
 		used.append(p)
-		if powder_count>0:
-			plan.drifts.append(p)
-			plan.drift_sizes.append(rng.randf_range(10,21))
-			powder_count -= 1
-		else:
-			for j in [-3,0,3]:
-				plan.outcrops.append(plan.road[k+j])
-			rock_count -= 1
+		plan.drifts.append(p)
+		plan.drift_sizes.append(radius)
+		powder_count -= 1
 	if plan.region in [Region.TIMBER,Region.FOREST]:
-		for i in range(1,mini(used.size(),5)):
-			plan.camps.append(used[-i])
+		plan.camps.assign(plan.drifts.slice(0,4))
 	plan.branch_names[0] = "Valley loop" if plan.valley_fork else ("Lift trail" if plan.towers else "High trail")
 	plan.powder_cut = plan.region in [Region.SNOWFIELD,Region.FOREST] or rng.randf()<.25
+	# If the choice comes first, put a slab or the leading edge of a drift
+	# within 10 m of the split, even on a long valley shortcut.
+	var early := plan.fork_index<plan.sections[0].index
+	var entry := 0
+	if early:
+		var distance := 0.0
+		for i in range(1,plan.shortcut.size()):
+			distance += plan.shortcut[i].distance_to(plan.shortcut[i-1])
+			if distance>(29 if plan.powder_cut else 10):
+				break
+			entry = i
 	if plan.powder_cut:
 		plan.branch_names[1] = "Deep powder"
-		plan.drifts.append(plan.shortcut[plan.shortcut.size()/2])
+		plan.drifts.append(plan.shortcut[entry if early else plan.shortcut.size()/2])
 		plan.drift_sizes.append(21.0)
 	else:
 		plan.branch_names[1] = "Rock chute"
+		if early:
+			plan.outcrops.append(plan.shortcut[entry])
 		for f in [.26,.36,.46,.58]:
 			plan.outcrops.append(plan.shortcut[roundi(f*plan.shortcut.size())])
 

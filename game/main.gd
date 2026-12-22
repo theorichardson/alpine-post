@@ -24,6 +24,8 @@ var body: MeshInstance3D
 var wheels: Array[MeshInstance3D] = []
 var parcels: Array[MeshInstance3D] = []
 var camera := Camera3D.new()
+var first_person := false
+var cabin := preload("res://cabin.gd").new()
 var hud := Hud.new()
 var audio := Sounds.new()
 var point := Vector2.ZERO
@@ -86,6 +88,8 @@ func _ready():
 	add_child(winch)
 	winch.build(world)
 	body = world.model_instance(vehicle,truck)
+	body.add_child(cabin)
+	cabin.fit(vehicle)
 	for corner in suspension.CORNERS:
 		wheels.append(world.model_instance("Wheel",truck))
 		var shock := Coilover.new()
@@ -156,6 +160,7 @@ func _make_snow():
 	add_child(snow)
 
 func _title_camera():
+	cabin.activate(false)
 	# Leave room on the right for the random route preview.
 	var preview := selected!=classic
 	camera.fov = 49 if preview else 44
@@ -172,6 +177,7 @@ func select_vehicle(key: String):
 	vehicle = key
 	stats = Fleet.MODELS[key]
 	body.mesh = world.models[key]
+	cabin.fit(key)
 	_position_cargo()
 	_title_camera()
 
@@ -180,6 +186,17 @@ func _position_cargo():
 	var mount: Vector3 = stats.cargo
 	for i in parcels.size():
 		parcels[i].position = mount+Vector3((i-.5)*.72,cargo_bounce,0)
+
+func toggle_view():
+	if mode in [Mode.TITLE,Mode.DRIVING] and not tumble:
+		first_person = not first_person
+		if mode==Mode.DRIVING:
+			_follow(0)
+
+func _input(event: InputEvent):
+	if mode==Mode.DRIVING and cabin.visible and event is InputEventMouseMotion:
+		if event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			cabin.pan(event.relative)
 
 func _unhandled_key_input(event: InputEvent):
 	if not event.is_pressed() or event.is_echo():
@@ -196,6 +213,8 @@ func _unhandled_key_input(event: InputEvent):
 		KEY_C:
 			if mode in [Mode.PAUSED,Mode.FINISHED]:
 				change_route()
+		KEY_V:
+			toggle_view()
 		KEY_ENTER,KEY_KP_ENTER,KEY_SPACE:
 			if mode!=Mode.DRIVING:
 				action()
@@ -325,6 +344,7 @@ func recover():
 	cargo_velocity = 0
 	crawling = false
 	scout = 0
+	cabin.look = Vector2.ZERO
 	airtime = 0
 	blocked_by = null
 	camera_yaw = heading
@@ -561,6 +581,8 @@ func _release_chassis(last_pose: Transform3D, dt: float):
 	tumble = Tumble.new()
 	add_child(tumble)
 	tumble.launch(self,linear.limit_length(18),angular.limit_length(9))
+	if cabin.visible:
+		_follow(0)
 	saved_line = _safe_spill_points()
 	crash_focus = pose.origin
 	crash_camera = camera.position
@@ -775,13 +797,18 @@ func _update_guide():
 
 func _follow(dt: float):
 	camera_yaw = lerp_angle(camera_yaw,heading,minf(1,dt*4.3))
-	scout = lerpf(scout,1.0 if Input.is_action_pressed("ui_focus_next") else 0.0,minf(1.0,dt*5))
+	var scouting := Input.is_action_pressed("ui_focus_next")
+	scout = lerpf(scout,1.0 if scouting else 0.0,minf(1.0,dt*5))
+	var height := tumble.chassis.position.y-1.12 if tumble else suspension.heave
+	camera_height = lerpf(camera_height,height,minf(1,dt*5))
+	cabin.activate(first_person and not scouting and not tumble and mode==Mode.DRIVING)
+	if cabin.visible:
+		cabin.drive(camera,dt,steering,speed,crawling)
+		return
 	# Keep the boom rigid. Only steering and scouting change the framing.
 	var view := forward(camera_yaw-.64)
 	var focus := point+forward(camera_yaw)*(2.58+scout*9)
 	var behind := focus-view*(10.35+scout*19)
-	var height := tumble.chassis.position.y-1.12 if tumble else suspension.heave
-	camera_height = lerpf(camera_height,height,minf(1,dt*5))
 	camera.position = Vector3(behind.x,camera_height+8.85+scout*28,behind.y)
 	camera.look_at(Vector3(focus.x,camera_height+.5,focus.y),Vector3.UP)
 	camera.fov = 51

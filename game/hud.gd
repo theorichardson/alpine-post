@@ -17,6 +17,7 @@ var classic := Rect2()
 var random_map := Rect2()
 var shuffle := Rect2()
 var change := Rect2()
+var view := Rect2()
 var hover := false
 
 func _ready():
@@ -32,7 +33,7 @@ func _gui_input(event: InputEvent):
 	if event is InputEventMouseMotion:
 		hover = button.has_point(event.position)
 		mouse_default_cursor_shape = CURSOR_ARROW
-		for rect in [button,secondary,classic,random_map,shuffle,change]+vehicles:
+		for rect in [button,secondary,classic,random_map,shuffle,change,view]+vehicles:
 			if rect.has_point(event.position):
 				mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
@@ -48,6 +49,8 @@ func _gui_input(event: InputEvent):
 			game.shuffle_map()
 		elif change.has_point(event.position):
 			game.change_route()
+		elif view.has_point(event.position):
+			game.toggle_view()
 		elif secondary.has_point(event.position):
 			if game.mode==game.Mode.PAUSED:
 				game.start()
@@ -128,6 +131,11 @@ func _map_picker(p: Vector2):
 	for q in c.road:
 		line.append(offset+q*scale_factor)
 	draw_polyline(line,LIGHT,2.5,true)
+	var ice := Color("78d8ed")
+	for section in c.sections:
+		if section.kind==c.Hazard.ICE:
+			var k: int = section.index
+			draw_polyline(line.slice(k-3,k+4),ice,4,true)
 	if c.has_bridge:
 		var deck := offset+Vector2(c.deck_x,-36)*scale_factor
 		for x in [-3,3]:
@@ -146,7 +154,7 @@ func _map_picker(p: Vector2):
 	if c.has_bridge:
 		features.append("Trestle")
 	if c.has_lake:
-		features.append("Ice")
+		features.append("Lake")
 	features.append(c.branch_names[1])
 	_text("  ·  ".join(features),center+Vector2(0,266),15,HONEY,true)
 	_text("%d gates   •   %d m   •   ↑%d m"%[c.gates.size(),roundi(c.length_m),roundi(c.climb_m)],
@@ -162,6 +170,7 @@ func _draw():
 	random_map = Rect2()
 	shuffle = Rect2()
 	change = Rect2()
+	view = Rect2()
 	var driving: bool = game.mode==game.Mode.DRIVING
 	if driving:
 		mouse_default_cursor_shape = CURSOR_ARROW
@@ -189,6 +198,12 @@ func _draw():
 		_vehicle_picker(p+Vector2(0,217))
 		_map_picker(p+Vector2(0,314))
 		_action(p+Vector2(0,391),"Start route")
+		view = Rect2(p+Vector2(251,391),Vector2(103,59))
+		_panel(view,16,Color(SHADOW,.94))
+		if view.has_point(get_local_mouse_position()):
+			_panel(view,16,Color(PAPER,.14))
+		_text("View  ·  V",view.get_center()+Vector2(0,-6),14,HONEY,true)
+		_text("First person" if game.first_person else "Chase",view.get_center()+Vector2(0,16),15,LIGHT,true)
 		secondary = Rect2(29,size.y-67,102,48)
 		_text("Quit",Vector2(49,size.y-34),18,LIGHT,false,false)
 		_text("1–3   Vehicle      ← →   Map      Return   Drive",Vector2(147,size.y-34),17,LIGHT,false,false)
@@ -200,8 +215,9 @@ func _draw():
 	_text(route,center+Vector2(0,-133),19,HONEY,true)
 	_text("Route paused" if paused else "Route complete!",center+Vector2(0,-70),42,PAPER,true)
 	if paused:
-		_text("WASD   Drive     •     Space   Crawl     •     E   Winch",center+Vector2(0,-18),17,LIGHT,true,false)
-		_text("Tab   Scout     •     R   Recover     •     M   Sound",center+Vector2(0,14),17,LIGHT,true,false)
+		_text("WASD   Drive     •     Space   Crawl     •     E   Winch",center+Vector2(0,-29),17,LIGHT,true,false)
+		_text("V   Camera     •     Tab   Scout     •     R   Recover",center+Vector2(0,-1),17,LIGHT,true,false)
+		_text("Right drag   Look around cab     •     M   Sound",center+Vector2(0,27),17,LIGHT,true,false)
 	else:
 		_text("Both parcels delivered.",center+Vector2(0,-18),21,LIGHT,true,false)
 		_text("%d clean gates   •   %d rollovers"%[game.clean_gates,game.rolls],center+Vector2(0,14),19,HONEY,true,false)

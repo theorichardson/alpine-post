@@ -4,6 +4,18 @@ extends RefCounted
 # No meshes or physics objects are allocated when shuffling the survey.
 enum Region { FOREST, ALPINE, LAKES, TIMBER, SNOWFIELD }
 const REGIONS := ["Spruce Hollow","Granite Range","Glacier Basin","Birch Valley","White Divide"]
+
+enum Hazard { LEDGES, GROVE, ICE, CREVICE }
+class Section:
+	var kind: Hazard
+	var index: int
+	var side: float
+
+	func _init(hazard: Hazard, at: int, direction: float):
+		kind = hazard
+		index = at
+		side = direction
+
 var map_seed := 0
 var region := Region.FOREST
 var start_site := 0
@@ -42,6 +54,8 @@ var drift_sizes := [13.0,9.0]
 var outcrops := [Vector2(64,-120),Vector2(69,-120),Vector2(74,-122),Vector2(81,-124),
 	Vector2(144,-116),Vector2(139,-111),Vector2(131,-107)]
 var towers := [Vector2(51,-129),Vector2(57,-148),Vector2(77,-153),Vector2(103,-142),Vector2(118,-139)]
+var sections: Array[Section] = []
+var metres := PackedFloat32Array([0.0])
 var length_m := 0.0
 var climb_m := 0.0
 
@@ -75,6 +89,7 @@ func survey(points: Array, branch: Array, anchors: Array, branch_anchors: Array)
 		_level_lake()
 	for i in range(1,road.size()):
 		length_m += road[i].distance_to(road[i-1])
+		metres.append(length_m)
 		climb_m += maxf(0,grades[i]-grades[i-1])
 
 func _level_lake():

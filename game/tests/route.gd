@@ -543,7 +543,8 @@ func follow_route(short: bool):
 	if short:
 		path = path.slice(0,w.fork_index)+w.shortcut+path.slice(w.join_index+1)
 	var i := 0
-	var ice_seen := false
+	var lake_seen := false
+	var glaze_seen := false
 	var bridge_seen := false
 	var powder_seen := false
 	var fork_seen := false
@@ -571,7 +572,11 @@ func follow_route(short: bool):
 			print("Unexpected rollover near ",path[i]," position ",game.point," slope ",game.suspension.pitch," roll ",game.suspension.roll," wheel elevations ",game.suspension.previous)
 			break
 		travel = maxf(travel,game.suspension.travel[0]-game.suspension.travel[1])
-		ice_seen = ice_seen or game.icy
+		if game.icy:
+			if w.basin(game.point)<1.1:
+				lake_seen = true
+			else:
+				glaze_seen = true
 		bridge_seen = bridge_seen or game.world.terrain.bridge(game.point)
 		powder_seen = powder_seen or game.powder
 		fork_seen = fork_seen or game.on_shortcut
@@ -581,7 +586,9 @@ func follow_route(short: bool):
 			last_stage = game.stage
 		if game.mode==Game.Mode.FINISHED:
 			break
-	check(ice_seen==w.has_lake and bridge_seen==w.has_bridge,"only the surveyed crossings are present")
+	check(lake_seen==w.has_lake and bridge_seen==w.has_bridge,"only the surveyed crossings are present")
+	var glaze_expected := w.sections.any(func(s): return s.kind==w.Hazard.ICE and (not short or s.index<w.fork_index or s.index>w.join_index))
+	check(glaze_seen==glaze_expected,"road ice on the selected branch")
 	if not short:
 		check(powder_seen,"crossed the powder fields")
 	check(game.rolls==0,"stable crawl")

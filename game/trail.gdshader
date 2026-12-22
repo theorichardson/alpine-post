@@ -7,6 +7,7 @@ uniform vec2 tile_origin;
 uniform vec2 lake_center;
 uniform vec2 lake_radius;
 uniform bool has_lake;
+uniform bool generated;
 uniform bool overcast;
 global uniform mat4 world_to_truck;
 varying vec2 track_uv;
@@ -73,7 +74,14 @@ void fragment() {
 	pigment = mix(pigment,vec3(.94,.965,.995),UV2.x*cover*(.36+.28*wind));
 	vec2 snow = texture(tracks,track_uv).rg;
 	float exposed = smoothstep(.065,.24,shelf);
-	pigment = mix(pigment,slate+vec3(.09,.08,.08),exposed);
+	vec3 bedrock = slate+vec3(.09,.08,.08);
+	if (generated && shelf>0.0) {
+		// Dark risers and pale, banded tops make the height of each step legible.
+		exposed = smoothstep(.075,.15,shelf+.055*grain);
+		float layer = fract(altitude*3.3+dot(p,vec2(.24,-.13))+.23*drift);
+		bedrock *= .56+.58*smoothstep(.68,.99,snow_cover)+.12*smoothstep(.7,.85,layer);
+	}
+	pigment = mix(pigment,bedrock,exposed);
 	pigment = mix(pigment,vec3(.53,.65,.76)+drift*.065,smoothstep(.008,.66,snow.r));
 	pigment += snow.g*vec3(.14,.125,.11);
 	pigment *= 1.0-.12*smoothstep(.06,.14,snow.r)*(1.0-smoothstep(.14,.33,snow.r));
@@ -81,9 +89,14 @@ void fragment() {
 	// Match the gameplay lake outline but give the ice a soft, frosted shore.
 	float basin = length((p-lake_center)/lake_radius)+.042*sin(dot(p,vec2(.42,.31)));
 	ice_surface = has_lake ? 1.0-smoothstep(.96,1.015,basin) : 0.0;
+	// The trail mesh also carries frozen runoff and the recessed walls of fissures.
+	float glaze = max(UV2.y,0.0);
+	float fissure = max(-UV2.y,0.0);
+	pigment = mix(pigment,mix(slate,vec3(.075,.135,.21),fissure),smoothstep(.015,.34,fissure));
+	ice_surface = max(ice_surface,smoothstep(.34,.66,glaze));
 	if (ice_surface>0.0) {
 		float pools = drift_noise(p*.147+vec2(11.0,6.0));
-		float rim = smoothstep(.76,.995,basin+(drift-.5)*.11);
+		float rim = glaze>0.0 ? 1.0-smoothstep(.48,.92,glaze) : smoothstep(.76,.995,basin+(drift-.5)*.11);
 		vec3 ice = mix(vec3(.30,.49,.59),vec3(.48,.68,.73),pools);
 		ice = mix(ice,vec3(.76,.84,.86),rim*.81);
 		vec2 bend = vec2(drift_noise(p*.33),drift_noise(p*.29+vec2(4,17)));
@@ -100,8 +113,9 @@ void fragment() {
 	vec3 track_normal = normalize(cross(dFdx(VERTEX),dFdy(VERTEX)));
 	float rut = smoothstep(.02,.3,snow.r+snow.g);
 	float facets = .66*(1.0-smoothstep(.60,.88,snow_cover));
+	if (generated) { facets = max(facets,.84*exposed); }
 	NORMAL = normalize(mix(NORMAL,track_normal*sign(dot(track_normal,NORMAL)),max(facets,rut*.62)));
-	powder_weight = cover*(1.0-exposed)*(1.0-ice_surface);
+	powder_weight = cover*(1.0-exposed)*(1.0-ice_surface)*(1.0-fissure);
 
 	// Local sky occlusion under the chassis and four tires, even in tree shade.
 	// Fade with clearance so it follows slopes but never projects onto the gorge.

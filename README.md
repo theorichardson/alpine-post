@@ -21,9 +21,11 @@ Click a vehicle on the title screen or press **1**, **2** or **3** to preview it
 | 2 | Pickup | 29 km/h | Strongest acceleration and climbing power. It loses less speed in powder, resists tipping and needs more room to turn. |
 | 3 | Van | 40 km/h | Fastest on packed roads. It slows more in powder and carries the parcels on the roof. Brake early and take corners gently to avoid tipping. |
 
-Choose **Frostline Pass** (the original) or **Random map** with the mouse or arrow keys. On a random map, the preview names the region and shows the main loop, the dashed shortcut, ice if present, both stops in gold, and the starting depot in green. Distance and climbing are for the long route. Click **Shuffle map** or press **N** for another region and layout. Click **Start route** or press Return to drive.
+Choose **Frostline Pass** (the original) or **Random map** with the mouse or arrow keys. On a random map, the preview names the region and shows the main loop, the dashed shortcut, the lake if present, short stretches of road ice in cyan, both stops in gold, and the starting depot in green. Distance and climbing are for the long route. Click **Shuffle map** or press **N** for another region and layout. Click **Start route** or press Return to drive.
 
 Random maps are not reshuffled copies of Frostline. Spruce Hollow is a close forest, Granite Range a high rocky pass, Glacier Basin a frozen lake run, Birch Valley a low timber circuit, and White Divide a foggy snowfield. The depot can sit at any of the three settlements, and the loop may run either way. A trestle, a lake, both, or neither may appear, and they can fall on any delivery. Some maps make the mountain pass mandatory and put the shortcut in the valley. The short line is either a rock chute or deep powder. Gate count, climbing and weather also change.
+
+Expect a challenge within the first 45 m of a random map. Watch for dark bands of rock that lift alternating wheels. Cross them slowly and straighten the steering before the next step. In a stand of trees, follow the packed snow between the staggered trunks and watch for raised roots. Brake before the blue patches of frozen runoff, even on a map without a lake. Where the trail tilts toward a dark crevice, keep both tires on the high side of the lip.
 
 Thread the truck between the orange flags in order. Four gates lead to Creek Cabin, three more to Ridge Lookout, then six on Frostline or the remaining random-map gates lead back to the depot. Stop inside each orange ring until you hear the chime. Restarting or driving again keeps the same map. **Map & vehicle** or **C** from pause or the finish screen ends the run and returns to the title screen.
 
@@ -43,12 +45,15 @@ During a flip, tap the accelerator for a short burst of revs or hold it to build
 - **Hold Space while driving:** low gear for precise crawling, extra climbing torque and less sideways slip.
 - **Hold E facing uphill:** plant a ground anchor and reel in without applying throttle. Release to detach. After the truck reaches the end of the pull, release and aim again. The anchor needs higher ground within 9 m, not ice or the bridge. It cannot pull through solid obstacles, and you can still roll over.
 - **S / Down:** brake, then reverse. At a delivery stop, release and press again to reverse.
-- **Hold Tab:** pull back the camera to scout upcoming terrain or see past a tree.
+- Press **V** or click **View** on the title screen to choose Chase or First person. Press **V** while driving to switch. Chase is the launch default.
+- **Right-drag** in first person to look around the cab. Release to face forward. The mirrors show the road behind you. The small dials show body lean and reverse, drive or low gear.
+- **Hold Tab** to scout upcoming terrain or see past a tree. The camera also moves outside during a rollover. Your chosen view returns when you release Tab, land upright or recover.
 - **R:** return to the latest checkpoint. Does not recover spilled cargo.
 - **Esc / P:** pause or resume. **M:** toggle sound. **Command-Q:** quit.
 
 ## Project
 
+- `art/Cabins.blend` contains the three interiors. Run `art/make_models.py` in Blender with `-- --cabins` to regenerate this file and the three `*Cab.glb` scenes. Preserve the named meshes, pivots and Eye marker for `game/cabin.gd`, which drives the steering wheel, instruments and shared rear camera.
 - `art/Pickup.blend` and `art/Van.blend` show each vehicle with its wheels and both deliveries. `art/Fleet.blend` contains the two body meshes at their export scale. The game loads each body separately and attaches the moving wheels and cargo. `game/fleet.gd` defines the handling, mass, center of gravity and cargo placement for each vehicle.
 - `art/AlpinePost.blend` contains the editable truck, wheels, original cargo and buildings. `art/Frostline.blend` contains the winter firs, birch, roofs, crags, ice, timber stacks, brush, stumps, lift and gondola. `art/Woodland.blend` contains the blue spruce, lodgepole, shore pine, rowan and both delivery models. Use Solid shading with Color set to **Vertex**.
 - `game/vehicle.gdshader` uses the truck and wheel meshes' vertex colors to distinguish enamel, glass, rubber and steel. `game/paint.gdshader` handles the cargo, suspension and route markers. The landscape shares a warm-sun, cool-shadow palette in `game/winter_light.gdshaderinc`; `trail.gdshader`, `creek.gdshader` and `scenery.gdshader` apply it to the ground, water and props. `alpine_backdrop.gd` meshes the distant peaks separately from the playable terrain.
@@ -63,6 +68,7 @@ cd game
 GODOT=../.tools/Godot.app/Contents/MacOS/Godot
 "$GODOT" --editor
 "$GODOT" --headless --fixed-fps 60 --script res://tests/fleet.gd
+"$GODOT" --headless --fixed-fps 60 --script res://tests/cabin.gd
 for vehicle in Truck Pickup Van; do
     "$GODOT" --headless --fixed-fps 60 --script res://tests/route.gd -- "$vehicle"
 done
@@ -80,7 +86,7 @@ On a fresh checkout, restore Godot 4.8 for Apple silicon and the matching `macos
 
 `fleet.gd` compares acceleration, steering, braking, tip risk and speed on the same flat bridge. The original Scout uses the mesh name `Truck`.
 
-`surveys.gd` checks 500 layouts without rendering, including that openings, crossings, forks, lake legs and gate counts actually vary. `generated.gd` drives both branches on a smaller set and switches back to Frostline. Append `-- 15 322771` to test specific route numbers, or `-- Van 15 322771` to drive them in the van. `map_menu.gd` exercises the title controls and captures the picker, start and pause screens.
+`surveys.gd` checks 500 layouts without rendering, including the first 45 m on both branches and variation in openings, crossings, forks, lake legs and gate counts. `generated.gd` checks the baked ledges, groves, ice and crevices, drives both branches on a smaller set and switches back to Frostline. Append `-- 15 322771` to test specific route numbers, or `-- Van 15 322771` to drive them in the van. `map_menu.gd` exercises the title controls and captures the picker, start and pause screens.
 
 The automated driving test uses the same vehicle update as the keyboard controls. Both branches completed in low gear with 13 clean gates, including parcel unloading and replay. The test also checks a stalled uphill winch start, snow cuts across tile boundaries, track persistence, independent wheel travel, settling after a drop, a full flip onto the tires, a roof landing, a side-slope rollover, a missed bridge crossing, driving back to recover both parcels, gate order, brake hold and reverse.
 

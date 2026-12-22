@@ -396,6 +396,243 @@ def van():
     save("Van", (1.6, 0, 0))
 
 
+def lettering(label, x, y, z, size, color):
+    bpy.ops.object.text_add(location=(x, -z, y), rotation=(pi/2,0,0))
+    text = bpy.context.object.data
+    text.body = label
+    text.size = size
+    text.align_x = text.align_y = "CENTER"
+    text.resolution_u = 3
+    bpy.ops.object.convert(target="MESH")
+    finish(color)
+
+
+def steering_wheel(accent, rim, spoke):
+    # The local Z axis is the steering column. Keep this pivot when exporting.
+    bpy.ops.mesh.primitive_torus_add(major_radius=.164, minor_radius=.018,
+                                    major_segments=40, minor_segments=10, rotation=(pi/2,0,0))
+    wheel = finish(rim)
+    stripe = [int(accent[i:i+2],16)/255 for i in (0,2,4)] + [1.0]
+    for face in wheel.data.polygons:
+        if face.center.y>0 and abs(face.center.x)<.016:
+            for index in face.loop_indices:
+                wheel.data.color_attributes.active_color.data[index].color_srgb = stripe
+    for i in range(20):
+        a = i*pi/10
+        box(.156*sin(a), .156*cos(a), -.009, .024,.018,.022,rim,.008,roll=-i*18)
+    for angle in [0,180,270]:
+        a = radians(angle)
+        x,y = .103*cos(a),.103*sin(a)
+        box(x,y,0,.124,.042,.023,rim,.008,roll=angle)
+        box(x,y,.011,.111,.027,.009,spoke,.004,roll=angle)
+        for r in [.083,.105,.127]:
+            cone(r*cos(a),r*sin(a),.016,.006,.006,.002,ink,10,"z")
+    for r,z,col in [(.058,.01,rim),(.049,.026,spoke),(.043,.032,accent)]:
+        cone(0,0,z,r,r,.018,col,24,"z",.004)
+    box(0,0,.043,.056,.035,.006,cream,.003)
+    for s in [-1,1]:
+        box(.013*s,.006,.047,.033,.004,.002,rust,roll=s*32)
+
+
+def instruments(bezel, face):
+    marks = "FFF5D4" if face!=cream else "223B43"
+    for x,r in [(0,.089),(-.144,.049),(.144,.049)]:
+        y = -.024 if x else 0
+        for radius,z,col in [(r+.009,0,ink),(r,.009,bezel),(r-.006,.013,tire),(r-.009,.016,face)]:
+            cone(x,y,z,radius,radius,.012,col,32,"z",.002)
+    for i in range(26):
+        deg = 105-i*8.4
+        a = radians(deg)
+        major = i%5==0
+        r = .070 if major else .073
+        box(-r*sin(a),r*cos(a),.023,.004 if major else .002,.014 if major else .008,
+            .001,"ED5835" if i>20 else marks,roll=deg)
+        if major:
+            lettering(str(i*2),-.049*sin(a),.049*cos(a),.023,.019,marks)
+    lettering("km/h",0,-.027,.023,.015,marks)
+    # Fixed marks around the bank indicator and transmission selector.
+    for s in [-1,1]:
+        for deg in [-30,0,30]:
+            a = radians(deg)
+            box(-.144+s*.031*cos(a),-.024+s*.031*sin(a),.023,.011,.002,.001,marks,roll=deg)
+    for i,c in enumerate("RDL"):
+        a = radians(65-i*65)
+        lettering(c,.144-.028*sin(a),-.024+.028*cos(a),.023,.015,marks)
+
+
+def interior(name, accent, eye_y, eye_z):
+    # Work in metres from eye height and the driver's longitudinal station.
+    # All exported meshes share the body origin, including the Eye marker.
+    pickup, van = name=="Pickup", name=="Van"
+    post = accent if pickup else cream
+    soft, dark, chrome = "374758", "182935", "C3D1CE"
+    rim = "593B31" if van else "222E38"
+    bezel = cream if van else chrome
+    fascia = "267E7D" if van else ("34404D" if pickup else "934E32")
+    seat = "BB7144" if van else ("48515B" if pickup else "326469")
+    driver = -.32
+    nodes = []
+
+    def part(key, x=0, y=0, z=0, pitch=0):
+        ob = save(key,(x,eye_y+y,eye_z+z),export=False)
+        ob.rotation_euler.x = radians(pitch)
+        nodes.append(ob)
+        return ob
+
+    # Outer cowl, parked wipers and windshield surround. The van has no hood.
+    if not van:
+        box(0,-.478,-1.13,1.68,.166,.98 if pickup else .82,accent,.055,pitch=-6)
+        if pickup:
+            box(0,-.413,-1.32,1.025,.103,.955,accent,.041,pitch=-6)
+        else:
+            for s in [-1,1]:
+                box(s*.676,-.395,-1.14,.024,.013,.68,rust,.006,pitch=-6)
+    slope = 18 if pickup else (3 if van else 7)
+    top = -.82+.54*sin(radians(slope))
+    box(0,.271,top,1.72,.104,.124,post,.025)
+    box(0,.235,top+.015,1.61,.049,.061,dark,.012)
+    box(0,.294,0,1.72,.09,1.72,soft,.03)
+    box(0,-.382,-.814,1.71,.115,.122,accent,.026)
+    if van:
+        box(0,-.06,-.808,.051,.67,.046,dark,.01,pitch=slope)
+        box(0,-.06,-.782,.03,.67,.023,post,.006,pitch=slope)
+    for s in [-1,1]:
+        box(s*.794,-.064,(top-.82)/2,.101,.658,.122,post,.021,pitch=slope)
+        box(s*.743,-.064,(top-.82)/2,.037,.607,.077,dark,.01,pitch=slope)
+        box(s*.8,-.064,(top-.82)/2+.06,.065,.658,.031,soft,.012,pitch=slope)
+        box(s*.805,.234,-.16,.088,.102,1.22,dark,.02)
+        box(s*.41,.25,top+.087,.547,.096,.038,soft,.012,pitch=-12)
+        box(s*.41,.254,top+.109,.418,.044,.009,"455568",.004,pitch=-12)
+        box(s*.36,-.3,-.846,.542,.014,.017,dark,.005,roll=3)
+        box(s*.36,-.288,-.848,.38,.008,.012,bumper,.003,roll=3)
+        bough((s*.36+.2,-.353,-.841),(s*.36-.025,-.295,-.841),.009,.006,ink,8)
+        # Door card, pull, seals and exterior mirror.
+        box(s*.814,-.684,-.166,.094,.726,1.31,fascia,.023)
+        box(s*.81,-.348,-.166,.126,.066,1.265,dark,.015)
+        box(s*.754,-.401,-.166,.031,.067,1.231,accent,.009)
+        box(s*.756,-.618,-.16,.039,.327,.857,seat,.019)
+        box(s*.71,-.524,-.16,.097,.06,.391,soft,.018)
+        box(s*.724,-.476,-.398,.082,.031,.108,chrome,.011)
+        box(s*.79,-.104,.36,.141,.771,.136,post,.02)
+        bough((s*.812,-.288,-.622),(s*1.02,-.214,-.679),.021,.018,ink,8)
+        box(s*1.02,-.141,-.695,.158,.206,.06,dark,.022)
+        box(s*1.02,-.141,-.664,.138,.183,.012,bumper,.006)
+        # Upholstery, bolsters, headrest, sliding seat base.
+        x = s*.36
+        box(x,-.78,-.08,.579,.321,.522,dark,.041)
+        box(x,-.61,-.07,.599,.132,.572,seat,.046)
+        box(x,-.355,.195,.574,.547,.132,seat,.05,pitch=9)
+        for i in range(-2,3):
+            box(x+i*.075,-.346,.121,.068,.409,.034,seat,.015,pitch=9)
+        for a in [-1,1]:
+            box(x+.09*a,-.056,.238,.019,.126,.019,chrome)
+        box(x,.045,.242,.339,.174,.107,seat,.042)
+    box(0,-.947,0,1.64,.13,1.71,tire)
+    box(0,-.318,.42,1.64,1.17,.071,fascia,.023)
+    box(0,-.635,-.786,1.647,.596,.047,dark,.018)
+    # Dash pad and lower fascia, enamel trim and glove box.
+    box(0,-.528,-.727,1.611,.352,.27,fascia,.033)
+    box(0,-.35,-.71,1.62,.077,.247,accent if van else soft,.024)
+    for x in [-.51,.36]:
+        for i in range(3):
+            box(x,-.311,-.773+.017*i,.32,.005,.009,dark,.002)
+    box(0,-.392,-.59,1.582,.049,.041,accent,.009)
+    box(0,-.423,-.588,1.56,.009,.017,bezel,.003)
+    box(.483,-.531,-.588,.464,.17,.036,dark,.016)
+    box(.483,-.531,-.566,.451,.155,.026,fascia,.009)
+    box(.483,-.48,-.542,.144,.022,.029,bezel,.006)
+    # Louvred vents and radio with a lit tuning scale and preset keys.
+    for x in [-.653,.085,.652]:
+        if van:
+            cone(x,-.37,-.562,.066,.066,.043,cream,24,"z",.006)
+            cone(x,-.37,-.544,.054,.054,.012,dark,24,"z")
+        else:
+            box(x,-.37,-.566,.146,.097,.042,accent if pickup else chrome,.012)
+            box(x,-.37,-.553,.136,.087,.029,dark,.01)
+        for i in range(-2,3):
+            box(x,-.37+i*.013,-.535,.088 if van else .115,.006,.013,bumper,.002)
+    box(.085,-.504,-.568,.284,.155,.081,tire,.016)
+    box(.085,-.496,-.522,.256,.117,.018,bezel,.006)
+    box(.085,-.496,-.51,.241,.105,.011,ink,.005)
+    box(.085,-.477,-.502,.157,.034,.006,"77C8BE",.003)
+    for i in range(17):
+        box(.013+.009*i,-.471,-.498,.002,.016 if i%4==0 else .009,.003,dark)
+    box(.105,-.477,-.496,.004,.031,.004,rust)
+    for i in range(5):
+        box(.021+i*.032,-.521,-.497,.026,.017,.021,cream,.004)
+    for x in [-.013,.183]:
+        cone(x,-.493,-.49,.019,.019,.043,tire,14,"z",.004)
+        cone(x,-.493,-.467,.014,.014,.005,bezel,14,"z")
+    box(.012,-.78,-.147,.154,.235,.51,soft,.026)
+    bough((.012,-.696,-.258),(.012,-.451,-.209),.012,.012,chrome,10)
+    cone(.012,-.45,-.209,.031,.027,.059,rim,12,"y",.009)
+    # Recessed cluster, stalk and column.
+    box(driver,-.341,-.667,.449,.239,.179,dark,.038,pitch=-20)
+    box(driver,-.339,-.646,.429,.216,.185,fascia if van else soft,.027,pitch=-20)
+    if pickup:
+        for s in [-1,1]:
+            bough((driver+s*.19,-.34,-.535),(driver+s*.19,-.222,-.571),.011,.011,accent,8)
+            for y,z in [(-.335,-.534),(-.239,-.564)]:
+                cone(driver+s*.19,y,z,.009,.009,.026,chrome,8,"z")
+    bough((driver,-.436,-.611),(driver,-.316,-.36),.056,.041,dark,16)
+    bough((driver-.025,-.374,-.493),(driver-.213,-.32,-.487),.012,.01,bumper,10)
+    box(driver-.215,-.32,-.487,.086,.033,.04,dark,.012,roll=-13)
+    # Rear-view mirror frame. Its screen is a separate mesh with a live feed.
+    box(0,.186,-.551,.029,.149,.029,dark,.006,pitch=-25)
+    box(0,.118,-.525,.237,.081,.036,dark,.016)
+    box(0,.074,-.521,.052,.013,.017,soft,.004)
+    part("Cabin")
+    for key,x,y,z,w,h in [("Mirror",0,.118,-.505,.213,.058),
+                          ("Left",-1.02,-.141,-.656,.102,.156),
+                          ("Right",1.02,-.141,-.656,.102,.156)]:
+        bpy.ops.mesh.primitive_plane_add(size=1,rotation=(pi/2,0,0))
+        bpy.context.object.scale = (w,h,1)
+        finish(sky)
+        part(key,x,y,z)
+    steering_wheel(accent,rim,bezel)
+    part("Steering",driver,-.311,-.366,-21)
+    instruments(bezel,cream if van else tire)
+    panel = part("Dials",driver,-.318,-.557,-20)
+    panel.scale *= .91
+    for key,x in [("Speed",0),("Bank",-.144),("Gear",.144)]:
+        if key=="Bank":
+            box(0,0,0,.053,.006,.004,"EB582D",.002)
+        else:
+            length = .065 if key=="Speed" else .02
+            box(0,length*.38,0,.005,length*1.24,.004,"FF592E",.001)
+        cone(0,0,.003,.008,.008,.005,bezel,16,"z",.001)
+        ob = part(key)
+        ob.parent = panel
+        ob.location = (x,-.029,-.024 if x else 0)
+    eye = bpy.data.objects.new("Eye",None)
+    eye.location = (driver,-eye_z,eye_y)
+    eye.empty_display_size = .06
+    bpy.context.collection.objects.link(eye)
+    nodes.append(eye)
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in nodes:
+        ob.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=str(OUT / (name+"Cab.glb")),use_selection=True,
+                              export_format="GLB",export_materials="NONE",export_vertex_color="ACTIVE",
+                              export_all_vertex_colors=True,export_active_vertex_color_when_no_material=True)
+    for ob in nodes:
+        ob.name = name+ob.name
+        if not ob.parent:
+            ob.location.x += {"Truck":-2.55,"Pickup":0,"Van":2.55}[name]
+
+
+if "--cabins" in sys.argv:
+    interior("Truck",paint,1.586,-.04)
+    interior("Pickup","F5AD36",1.65,.147)
+    interior("Van","26B4AF",1.64,-.825)
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                area.spaces.active.shading.color_type = "VERTEX"
+    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "art" / "Cabins.blend"))
+    sys.exit(0)
+
+
 def assembled_vehicle(name):
     """Make a standalone Blender view using the game's shared wheels and deliveries."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
